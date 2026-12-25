@@ -83,7 +83,7 @@ def _decode(data: bytes, override: str | None, result: Inspection) -> str | None
                 Severity.ERROR,
                 "BINARY_DATA",
                 "The file contains NUL bytes and does not look like a text CSV.",
-                suggestion="If it is UTF-16 text, pass --encoding utf-16-le or utf-16-be.",
+                suggestion="If it is UTF-16 text, choose the encoding utf-16-le or utf-16-be.",
             )
         )
         return None
@@ -130,8 +130,8 @@ def _decode_single_byte(data: bytes, result: Inspection) -> str:
                 "ENCODING_UNCERTAIN",
                 f"The file is not UTF-8. It was read as {result.encoding}, but some letters "
                 "would differ in another Windows code page.",
-                suggestion="Check the channel names; use --encoding (e.g. cp1250, cp1251) "
-                "if they look wrong.",
+                suggestion="Check the channel names. If they look wrong, choose another encoding, "
+                "such as cp1250 or cp1251.",
             )
         )
     return text
@@ -227,6 +227,6 @@ def _ambiguous_delimiter(first: str, second: str) -> ImportDiagnostic:
         Severity.ERROR,
         "AMBIGUOUS_DELIMITER",
         f"The file reads equally well with {a} and {b} as the delimiter.",
-        suggestion=f"Choose one with --delimiter {a} or --delimiter {b}.",
+        suggestion=f"Choose the delimiter: {a} or {b}.",
         needs_decision=True,
     )

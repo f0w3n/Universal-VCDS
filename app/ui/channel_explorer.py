@@ -1,0 +1,206 @@
+"""Tree of everything found in a log, and a panel showing one column of it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QLabel,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.core.models import (
+    Channel,
+    ColumnInfo,
+    ColumnRole,
+    ImportDocument,
+    MeasurementStream,
+    RecordingSegment,
+    ValueStatus,
+)
+from app.report import axis_summary, axis_unit, channel_identity, interval_summary
+from app.ui.tables import TableData, TableView
+
+
+@dataclass(frozen=True, eq=False)
+class ChannelChoice:
+    segment: RecordingSegment
+    stream: MeasurementStream
+    channel: Channel
+
+
+@dataclass(frozen=True, eq=False)
+class ColumnChoice:
+    """A column that is not a channel but must stay inspectable."""
+
+    segment: RecordingSegment
+    column: ColumnInfo
+
+
+Choice = ChannelChoice | ColumnChoice
+
+
+class ChannelExplorer(QTreeWidget):
+    chosen = Signal(object)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAccessibleName("Channels")
+        self.setHeaderLabels(["Channel", "Unit", "Type", "Valid"])
+        self.setUniformRowHeights(True)
+        self.currentItemChanged.connect(self._on_current)
+
+    def show_document(self, document: ImportDocument) -> None:
+        self.clear()
+        first = None
+        for segment in document.segments:
+            top = QTreeWidgetItem(self, [f"Segment {segment.id}"])
+            for stream in segment.streams:
+                text = stream.label
+                if stream.group_id and stream.group_id not in text:
+                    text += f" ({stream.group_id})"
+                branch = QTreeWidgetItem(top, [text])
+                for channel in stream.channels:
+                    leaf = QTreeWidgetItem(
+                        branch,
+                        [
+                            channel.display_label,
+                            channel.original_unit or "",
+                            channel.measurement_type.value,
+                            f"{channel.valid_count}/{len(channel.values)}",
+                        ],
+                    )
+                    leaf.setData(
+                        0, Qt.ItemDataRole.UserRole, ChannelChoice(segment, stream, channel)
+                    )
+                    first = first or leaf
+            unknown = [c for c in segment.columns if c.role is ColumnRole.UNKNOWN]
+            if unknown:
+                branch = QTreeWidgetItem(top, ["Unknown columns"])
+                for column in unknown:
+                    leaf = QTreeWidgetItem(
+                        branch, [f"Column {column.index + 1}", "", "", str(column.non_empty_count)]
+                    )
+                    leaf.setData(0, Qt.ItemDataRole.UserRole, ColumnChoice(segment, column))
+        self.expandAll()
+        for column in range(self.columnCount()):
+            self.resizeColumnToContents(column)
+        if first:
+            self.setCurrentItem(first)
+
+    def _on_current(self, item: QTreeWidgetItem | None) -> None:
+        choice = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        if choice is not None:
+            self.chosen.emit(choice)
+
+
+class ChannelPanel(QWidget):
+    """Origin, data quality and every sample of the chosen column."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.title = QLabel()
+        font = self.title.font()
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        font.setBold(True)
+        self.title.setFont(font)
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        self.facts = QFormLayout()
+        self.samples = TableView("Samples", stretch=4)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.title)
+        layout.addLayout(self.facts)
+        layout.addWidget(self.samples, stretch=1)
+
+    def show_choice(self, choice: Choice) -> None:
+        if isinstance(choice, ChannelChoice):
+            self._show_channel(choice)
+        else:
+            self._show_column(choice)
+
+    def clear(self) -> None:
+        self.title.clear()
+        self._set_facts([])
+        self.samples.show_table(TableData((), []))
+
+    def _show_channel(self, choice: ChannelChoice) -> None:
+        channel, stream = choice.channel, choice.stream
+        self.title.setText(_with_unit(channel.display_label, channel.original_unit))
+        identity = channel_identity(channel)
+        if identity and identity.casefold() == stream.label.casefold():
+            identity = None
+        origin = [stream.label, identity, f"column {channel.column + 1}"]
+        counts = {s: channel.count(s) for s in ValueStatus}
+        self._set_facts(
+            [
+                ("Source:", ", ".join(filter(None, origin))),
+                ("Type:", channel.measurement_type.value),
+                ("Values:", ", ".join(f"{n} {s.value}" for s, n in counts.items() if n)),
+                ("Time axis:", axis_summary(stream)),
+                ("Interval:", interval_summary(stream)),
+            ]
+        )
+        axis = stream.time_axis if stream.time_axis and stream.time_axis.is_usable else None
+        times = [v.raw.strip() for v in axis.values] if axis else [""] * len(channel.values)
+        rows = [
+            (str(i), str(row.line), time, value.raw.strip(), value.status.value)
+            for i, (row, time, value) in enumerate(
+                zip(choice.segment.data_rows, times, channel.values), start=1
+            )
+        ]
+        heading = f"Time [{axis_unit(axis).strip('[]')}]" if axis else "Time (none)"
+        self.samples.show_table(
+            TableData(
+                ("Sample", "Line", heading, _with_unit("Value", channel.original_unit), "Status"),
+                rows,
+                numeric_columns=frozenset({0, 1, 2, 3}),
+            )
+        )
+
+    def _show_column(self, choice: ColumnChoice) -> None:
+        column = choice.column
+        self.title.setText(f"Column {column.index + 1} (unknown)")
+        header = " | ".join(c.strip() for c in column.header_cells if c.strip())
+        self._set_facts(
+            [
+                ("Header cells:", header or "empty"),
+                ("Values:", f"{column.non_empty_count} not empty"),
+            ]
+        )
+        raws = choice.segment.raw_column(column.index)
+        rows = [
+            (str(i), str(row.line), "", raw.strip(), "missing" if not raw.strip() else "raw")
+            for i, (row, raw) in enumerate(zip(choice.segment.data_rows, raws), start=1)
+        ]
+        self.samples.show_table(
+            TableData(
+                ("Sample", "Line", "Time (none)", "Value", "Status"),
+                rows,
+                numeric_columns=frozenset({0, 1, 2}),
+            )
+        )
+
+    def _set_facts(self, facts: list[tuple[str, str | None]]) -> None:
+        while self.facts.rowCount():
+            self.facts.removeRow(0)
+        for name, value in facts:
+            if value:
+                self.facts.addRow(name, plain_label(value))
+
+
+def plain_label(text: str) -> QLabel:
+    """Text from a file must never be interpreted as rich text."""
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label
+
+
+def _with_unit(text: str, unit: str | None) -> str:
+    return f"{text} [{unit}]" if unit else text

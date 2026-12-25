@@ -122,7 +122,7 @@ def _document_decimal(
                 "AMBIGUOUS_DECIMAL",
                 "It is not clear whether the point or the comma is the decimal separator. "
                 "Affected values were not converted to numbers.",
-                suggestion="Choose one with --decimal point or --decimal comma.",
+                suggestion="Choose the decimal separator: point or comma.",
                 needs_decision=True,
             )
         )
@@ -252,7 +252,7 @@ def _check_width(
                 "columns. Decimal commas may have been split into separate columns, so the "
                 "values cannot be trusted.",
                 row=wider[0].line,
-                suggestion="Export the log again, or choose another --delimiter.",
+                suggestion="Export the log again, or choose another delimiter.",
                 needs_decision=True,
             )
         )

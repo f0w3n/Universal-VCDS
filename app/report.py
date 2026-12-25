@@ -1,6 +1,8 @@
-"""Plain-text import report."""
+"""Plain-text import report and the wording it shares with the UI."""
 
 from __future__ import annotations
+
+from itertools import islice
 
 from app.core.models import (
     Channel,
@@ -10,12 +12,12 @@ from app.core.models import (
     MeasurementStream,
     RecordingSegment,
     Severity,
+    TimeAxis,
     TimeKind,
-    ValueStatus,
 )
 from app.core.validation import summarise_intervals
+from app.parsers.vcds.csv_inspector import DELIMITER_NAMES
 
-_DELIMITER_NAMES = {",": "comma", ";": "semicolon", "\t": "tab"}
 _PREVIEW_VALUES = 3
 
 
@@ -31,8 +33,8 @@ def format_report(document: ImportDocument) -> str:
         f"Encoding: {_chosen(document.encoding, document.encoding_candidates)}",
         "Delimiter: "
         + _chosen(
-            _delimiter(document.delimiter),
-            [_delimiter(d) for d in document.delimiter_candidates],
+            delimiter_name(document.delimiter),
+            [delimiter_name(d) for d in document.delimiter_candidates],
         ),
     ]
     if segments:
@@ -55,7 +57,11 @@ def format_report(document: ImportDocument) -> str:
         lines += ["", "Diagnostics: none"]
     lines += ["", f"Source file modified: {'No' if document.source_unchanged else 'YES'}"]
     if document.needs_decision:
-        lines += ["", "DECISION NEEDED: see the suggestions above before using these values."]
+        lines += [
+            "",
+            "DECISION NEEDED before these values can be used: follow the suggestions above with",
+            "--encoding, --delimiter or --decimal, for example --decimal comma.",
+        ]
     return "\n".join(lines)
 
 
@@ -65,8 +71,8 @@ def _chosen(value: str | None, candidates: list[str]) -> str:
     return f"{text} (other candidates: {', '.join(others)})" if others else text
 
 
-def _delimiter(value: str | None) -> str | None:
-    return _DELIMITER_NAMES.get(value, repr(value)) if value else None
+def delimiter_name(value: str | None) -> str | None:
+    return DELIMITER_NAMES.get(value, repr(value)) if value else None
 
 
 def _segment(number: int, segment: RecordingSegment) -> list[str]:
@@ -100,25 +106,52 @@ def _segment(number: int, segment: RecordingSegment) -> list[str]:
     return lines
 
 
+def axis_unit(axis: TimeAxis) -> str:
+    """Unit to show for a time axis. VCDS elapsed time is in seconds."""
+    return "s" if axis.kind is TimeKind.ELAPSED else axis.original_unit or "[unit unknown]"
+
+
+def axis_summary(stream: MeasurementStream) -> str:
+    axis = stream.time_axis
+    if axis is None or not axis.is_usable:
+        return f"none usable (X axis: {stream.x_axis_label})"
+    numbers = [n for n in axis.numbers if n is not None]
+    return (
+        f"{axis.original_label} in column {axis.column + 1}, {axis.kind.value}, "
+        f"{min(numbers):.2f} to {max(numbers):.2f} {axis_unit(axis)}"
+    )
+
+
+def interval_summary(stream: MeasurementStream) -> str | None:
+    summary = summarise_intervals(stream)
+    if summary is None or stream.time_axis is None:
+        return None
+    return (
+        f"min {summary.minimum:.2f}, median {summary.median:.2f}, "
+        f"max {summary.maximum:.2f} {axis_unit(stream.time_axis)}"
+    )
+
+
+def channel_identity(channel: Channel) -> str | None:
+    if channel.location_id:
+        return channel.location_id
+    if channel.group_id and channel.field_id:
+        return f"group {channel.group_id} field {channel.field_id}"
+    return None
+
+
+def first_values(raws: list[str]) -> str:
+    present = (r.strip() for r in raws if r.strip())
+    return " | ".join(islice(present, _PREVIEW_VALUES))
+
+
 def _stream(stream: MeasurementStream) -> list[str]:
     lines = [f"  Stream {stream.id} - {stream.label}"]
     if stream.group_id:
         lines.append(f"    Group: {stream.group_id}")
-    axis = stream.time_axis
-    if axis is None or not axis.is_usable:
-        lines.append(f"    Time axis: none usable (X axis: {stream.x_axis_label})")
-    else:
-        numbers = [n for n in axis.numbers if n is not None]
-        unit = " s" if axis.kind is TimeKind.ELAPSED else f" {axis.original_unit or '[unit unknown]'}"
-        lines.append(
-            f"    Time axis: {axis.original_label} in column {axis.column + 1}, "
-            f"{axis.kind.value}, {min(numbers):.2f} to {max(numbers):.2f}{unit}"
-        )
-        if summary := summarise_intervals(stream):
-            lines.append(
-                f"    Interval: min {summary.minimum:.2f}, median {summary.median:.2f}, "
-                f"max {summary.maximum:.2f}{unit}"
-            )
+    lines.append(f"    Time axis: {axis_summary(stream)}")
+    if intervals := interval_summary(stream):
+        lines.append(f"    Interval: {intervals}")
     if not stream.channels:
         lines.append("    Channels: none")
         return lines
@@ -128,25 +161,23 @@ def _stream(stream: MeasurementStream) -> list[str]:
 
 
 def _channel(channel: Channel) -> str:
-    identity = channel.location_id or (
-        f"group {channel.group_id} field {channel.field_id}"
-        if channel.group_id and channel.field_id
-        else None
-    )
-    preview = [v.raw.strip() for v in channel.values if v.status is not ValueStatus.MISSING]
     details = [channel.measurement_type.value, f"{channel.valid_count}/{len(channel.values)} valid"]
-    if identity:
+    if identity := channel_identity(channel):
         details.insert(0, identity)
     text = f"{channel.display_label} [{channel.original_unit or 'no unit'}] - " + ", ".join(details)
-    if preview:
-        text += f", first values: {' | '.join(preview[:_PREVIEW_VALUES])}"
+    if preview := first_values([v.raw for v in channel.values]):
+        text += f", first values: {preview}"
     return text
 
 
-def _diagnostics(title: str, diagnostics: list[ImportDiagnostic]) -> list[str]:
+def sort_diagnostics(diagnostics: list[ImportDiagnostic]) -> list[ImportDiagnostic]:
     order = [Severity.ERROR, Severity.WARNING, Severity.INFO]
+    return sorted(diagnostics, key=lambda d: order.index(d.severity))
+
+
+def _diagnostics(title: str, diagnostics: list[ImportDiagnostic]) -> list[str]:
     lines = [f"{title}:"]
-    for d in sorted(diagnostics, key=lambda d: order.index(d.severity)):
+    for d in sort_diagnostics(diagnostics):
         where = f" (line {d.row})" if d.row else ""
         lines.append(f"  - {d.severity.value.upper()} {d.code}: {d.message}{where}")
         if d.suggestion:

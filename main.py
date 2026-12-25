@@ -1,9 +1,10 @@
-"""Command-line importer: explain the structure of a VCDS CSV log."""
+"""Start the window, or print an import report when given a file."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from app.core.import_service import import_file
 from app.core.models import DecimalConvention
@@ -17,26 +18,33 @@ EXIT_DECISION_NEEDED = 3  # argparse itself uses 2
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="universal-vcds", description="Inspect a VCDS CSV log without modifying it."
+        prog="universal-vcds",
+        description="Inspect a VCDS CSV log without modifying it. "
+        "Without a file the program opens its window.",
     )
-    parser.add_argument("file", help="path to the CSV file")
+    parser.add_argument("file", nargs="?", help="CSV file to print a report about")
+    parser.add_argument("--window", action="store_true", help="open the file in the window instead")
     parser.add_argument("--encoding", help="override the detected encoding, e.g. cp1250")
     parser.add_argument("--delimiter", choices=DELIMITERS, help="override the field delimiter")
     parser.add_argument(
         "--decimal", choices=("point", "comma"), help="override the decimal separator"
     )
     options = parser.parse_args(arguments)
+    delimiter = DELIMITERS.get(options.delimiter)
+    decimal = DecimalConvention(options.decimal) if options.decimal else None
+    if options.window or options.file is None:
+        # Imported here so that reports work without Qt installed.
+        from app.ui.import_preview import ImportOptions
+        from app.ui.main_window import run
+
+        settings = ImportOptions(options.encoding, delimiter, decimal)
+        return run(Path(options.file) if options.file else None, settings)
 
     # A console that cannot show a character must not stop the report.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     try:
-        document = import_file(
-            options.file,
-            encoding=options.encoding,
-            delimiter=DELIMITERS.get(options.delimiter),
-            decimal=DecimalConvention(options.decimal) if options.decimal else None,
-        )
+        document = import_file(options.file, options.encoding, delimiter, decimal)
     except OSError as error:
         print(f"Cannot read the file: {error}", file=sys.stderr)
         return EXIT_NOT_IMPORTED

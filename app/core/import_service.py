@@ -1,4 +1,4 @@
-"""Entry point for importing a file. The CLI and the future GUI both use it."""
+"""Entry point for importing a file. The CLI and the window both use it."""
 
 from __future__ import annotations
 

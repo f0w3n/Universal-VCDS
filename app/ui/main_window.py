@@ -1,0 +1,234 @@
+"""Main window: open a log, see what it contains and inspect each channel."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.core.models import ImportDocument, RecordingSegment, Severity, TimeKind
+from app.report import delimiter_name
+from app.ui.channel_explorer import ChannelExplorer, ChannelPanel, plain_label
+from app.ui.import_preview import ImportOptions, ImportPreview
+from app.ui.tables import TableData, TableView, diagnostics_table
+
+_TITLE = "Universal VCDS"
+# Where a standard VCDS installation saves its logs.
+_VCDS_LOGS = Path("C:/Ross-Tech/VCDS/Logs")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.document: ImportDocument | None = None
+        self._options = ImportOptions()
+        self._folder = _VCDS_LOGS if _VCDS_LOGS.is_dir() else Path.home()
+        self.setWindowTitle(_TITLE)
+        self.resize(1200, 760)
+
+        self._build_menu()
+        self.information = QFormLayout()
+        box = QGroupBox("Log information")
+        box.setLayout(self.information)
+        self.explorer = ChannelExplorer()
+        self.panel = ChannelPanel()
+        self.explorer.chosen.connect(self.panel.show_choice)
+        self.messages = TableView("Messages", stretch=3, wrap=True)
+        self.markers = TableView("Markers", stretch=3)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.messages, "Messages")
+        self.tabs.addTab(self.markers, "Markers")
+
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.addWidget(box)
+        left_layout.addWidget(self.explorer, stretch=1)
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self.panel)
+        right.addWidget(self.tabs)
+        right.setSizes([500, 200])
+        self.workspace = QSplitter()
+        self.workspace.addWidget(left)
+        self.workspace.addWidget(right)
+        self.workspace.setSizes([460, 740])
+        self.workspace.setStretchFactor(1, 1)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._start_page())
+        self.pages.addWidget(self.workspace)
+        self.setCentralWidget(self.pages)
+        self._refresh_actions()
+
+    def _build_menu(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        self.open_action = file_menu.addAction("&Open log...", self.choose_file)
+        self.open_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.settings_action = file_menu.addAction("&Import settings...", self.change_settings)
+        self.close_action = file_menu.addAction("&Close log", self.close_log)
+        self.close_action.setShortcut(QKeySequence("Ctrl+W"))
+        file_menu.addSeparator()
+        file_menu.addAction("E&xit", self.close)
+
+    def _start_page(self) -> QWidget:
+        page = QWidget()
+        text = QLabel("Open a VCDS log to see its channels. The file is only read, never changed.")
+        button = QPushButton("Open log...")
+        button.clicked.connect(self.choose_file)
+        layout = QVBoxLayout(page)
+        layout.addStretch()
+        layout.addWidget(text, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch()
+        return page
+
+    def choose_file(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Open log", str(self._folder), "CSV logs (*.csv);;All files (*)"
+        )
+        if name:
+            self.open_path(Path(name))
+
+    def change_settings(self) -> None:
+        if self.document:
+            self.open_path(self.document.path, self._options)
+
+    def open_path(self, path: Path, options: ImportOptions = ImportOptions()) -> None:
+        """Preview a file and show it if the user accepts. A cancel keeps the current log."""
+        try:
+            preview = ImportPreview(path, options, self)
+        except OSError as error:
+            QMessageBox.critical(self, _TITLE, f"The file cannot be read.\n\n{error}")
+            return
+        self._folder = path.parent
+        if preview.exec():
+            self.show_document(preview.document, preview.options)
+        preview.deleteLater()
+
+    def show_document(
+        self, document: ImportDocument, options: ImportOptions = ImportOptions()
+    ) -> None:
+        self.document = document
+        self._options = options
+        self.setWindowTitle(f"{document.filename} - {_TITLE}")
+        self._show_information(document)
+        self.panel.clear()
+        self.explorer.show_document(document)
+
+        messages = diagnostics_table(document)
+        self.messages.show_table(messages)
+        self.tabs.setTabText(0, f"Messages ({len(messages.rows)})")
+        markers = _markers_table(document)
+        self.markers.show_table(markers)
+        self.tabs.setTabText(1, f"Markers ({len(markers.rows)})")
+        self.pages.setCurrentWidget(self.workspace)
+        self._refresh_actions()
+
+    def close_log(self) -> None:
+        self.document = None
+        self._options = ImportOptions()
+        self.setWindowTitle(_TITLE)
+        self.explorer.clear()
+        self.panel.clear()
+        self.pages.setCurrentIndex(0)
+        self._refresh_actions()
+
+    def _refresh_actions(self) -> None:
+        self.settings_action.setEnabled(self.document is not None)
+        self.close_action.setEnabled(self.document is not None)
+
+    def _show_information(self, document: ImportDocument) -> None:
+        while self.information.rowCount():
+            self.information.removeRow(0)
+        for name, value in _information(document):
+            self.information.addRow(name, plain_label(value))
+
+
+def _information(document: ImportDocument) -> list[tuple[str, str]]:
+    segments = document.segments
+    controllers = _unique(
+        " / ".join(filter(None, (s.context.part_number, s.context.component))) for s in segments
+    )
+    recorded = _unique(s.context.recorded_at or "" for s in segments)
+    durations = [d for s in segments if (d := _duration(s)) is not None]
+    problems = sum(1 for d in document.all_diagnostics if d.severity is not Severity.INFO)
+    facts = [
+        ("File:", document.filename),
+        ("Type:", document.file_class.value),
+        ("Controller:", "\n".join(controllers)),
+        ("Recorded:", "\n".join(recorded)),
+        ("Duration:", " + ".join(durations)),
+        ("Segments:", str(len(segments))),
+        ("Channels:", str(len(document.channels))),
+        ("Data rows:", str(sum(len(s.data_rows) for s in segments))),
+        (
+            "Read as:",
+            f"{document.encoding}, {delimiter_name(document.delimiter)} delimiter, "
+            f"decimal {document.decimal.value}",
+        ),
+        ("Warnings:", str(problems)),
+    ]
+    return [(name, value) for name, value in facts if value]
+
+
+def _unique(values: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(v for v in values if v))
+
+
+def _duration(segment: RecordingSegment) -> str | None:
+    """Span of the recorded times. Only for axes known to count seconds."""
+    numbers = [
+        n
+        for s in segment.streams
+        if s.time_axis and s.time_axis.kind is TimeKind.ELAPSED
+        for n in s.time_axis.numbers
+        if n is not None
+    ]
+    if not numbers:
+        return None
+    span = max(numbers) - min(numbers)
+    if span < 60:
+        return f"{span:.1f} s"
+    minutes, seconds = divmod(round(span), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def _markers_table(document: ImportDocument) -> TableData:
+    rows = []
+    for segment in document.segments:
+        labels = {s.id: s.label for s in segment.streams}
+        for marker in segment.markers:
+            times = ", ".join(f"{labels[i]}: {t:.2f}" for i, t in marker.timestamps.items())
+            rows.append((marker.value, segment.id, str(marker.row), times or "no time"))
+    return TableData(
+        ("Marker", "Segment", "Line", "Time in each stream"), rows, numeric_columns=frozenset({2})
+    )
+
+
+def run(path: Path | None = None, options: ImportOptions = ImportOptions()) -> int:
+    application = QApplication.instance() or QApplication(sys.argv[:1])
+    application.setApplicationName(_TITLE)
+    window = MainWindow()
+    window.show()
+    if path:
+        window.open_path(path, options)
+    return application.exec()
