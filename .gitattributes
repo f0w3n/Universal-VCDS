@@ -1,0 +1,3 @@
+# Fixtures are byte-exact: line endings and encodings are part of the test.
+*.csv -text
+*.CSV -text

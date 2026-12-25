@@ -1,0 +1,5 @@
+000 000 000 A,TEST CONTROLLER 0001
+001,1,Engine Speed,850 /min
+001,2,Coolant Temperature,90.0 °C
+002,1,Engine Speed,850 /min
+002,2,Engine Load,20.5 %

@@ -1,0 +1,13 @@
+Monday,01,January,2024,12:00:00:00000-VCID:00000000000000000000,VCDS Version: Release 24.7.0 (x64),Data version: 20240101 DS000.0
+000 000 000 A,ADVMB,TEST CONTROLLER 0001,
+,,G011,F0,G020,F0
+
+Marker,TIME,Group 11 - Field 0,TIME,Group 20 - Field 0
+,STAMP,Boost Pressure,STAMP,Rail Pressure
+,, hPa,, bar
+,0.00,1000.0,0.10,300.0
+,0.30,1010.0,0.40,Not Available
+,0.60,1020.0,0.70,310.0
+,0.90,1030.0,1.00,315.0
+,1.20,1040.0,1.30,320.0
+,1.50,10.4.0,1.60,325.0

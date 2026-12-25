@@ -1,0 +1,13 @@
+﻿Monday,01,January,2024,12:00:00:00000-VCID:00000000000000000000,VCDS Version: Release 24.7.0 (x64),Data version: 20240101 DS000.0
+000 000 000 A,ADVMB,TEST CONTROLLER 0001,
+,,G007,F1
+
+Marker,TIME,Group 7 - Field 1
+,STAMP,Außentemperatur
+,, °C
+,0.00,20.0
+,0.30,21.0
+,0.60,22.5
+,0.90,24.0
+,1.20,25.5
+,1.50,27.0

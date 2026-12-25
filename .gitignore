@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+
+# Unprocessed vehicle logs contain a VCID, dates and odometer readings.
+# Only anonymised fixtures under tests/fixtures belong in the repository.
+*.csv
+*.CSV
+!tests/fixtures/**/*.csv
+!tests/fixtures/**/*.CSV

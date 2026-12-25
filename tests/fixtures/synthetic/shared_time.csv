@@ -1,0 +1,12 @@
+Monday,01,January,2024,12:00:00:00000-VCID:00000000000000000000,VCDS Version: Release 24.7.0 (x64),Data version: 20240101 DS000.0
+000 000 000 A,ADVMB,TEST CONTROLLER 0001,
+,,G056,G086,G346,,F0,G000,F0,G000
+,,,,,,,,,
+Marker,TIME,Group 56 - Field 0,Group 86 - Field 0,Group 346 - Field 0,,,,,
+,STAMP,Crankshaft speed (RPM),High fuel pressure; specified value,Injection duration,,,,,
+,, /min, hPa, µs,,,,,
+,0,1431,478300,410.5,,,,,
+,0.2,1431,478300,411.0,,,,,
+,0.4,1440,479100,409.5,,,,,
+,0.59,1452,480000,405.0,,,,,
+,0.78,1449,480200,404.5,,,,,

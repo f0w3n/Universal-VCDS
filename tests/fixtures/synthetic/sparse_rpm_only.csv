@@ -1,0 +1,11 @@
+Monday,01,January,2024,12:00:00:00000-VCID:00000000000000000000,VCDS Version: Release 24.7.0 (x64),Data version: 20240101 DS000.0
+000 000 000 B,,TEST CONTROLLER 0002,
+
+,Group A:,'001,,,
+,,Engine Speed,Load,Lambda,
+,TIME,,,,
+Marker,STAMP, /min, %,,
+,0.50,850,,,
+,3.10,1200,,,
+,3.90,1450,,,
+,11.40,900,,,
