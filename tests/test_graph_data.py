@@ -108,12 +108,6 @@ def test_nearest_sample(load):
     assert gap.nearest((gap.x[before] + gap.x[before + 1]) / 2) is None
 
 
-def test_markers_are_placed_at_the_earliest_time_of_their_row(load):
-    by_time, by_sample = timelines(load("markers.csv"))
-    assert by_time.marker_positions() == [(0.3, "1"), (0.9, "2")]
-    assert by_sample.marker_positions() == [(2.0, "1"), (4.0, "2")]
-
-
 @pytest.mark.parametrize("name", ["sparse_rpm_only.csv", "one_channel.csv", "generic_semicolon.csv"])
 def test_every_readable_sample_is_drawn(load, name):
     for series in all_series(load(name), clock=False):

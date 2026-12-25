@@ -1,4 +1,4 @@
-"""Write selected channels to a new CSV file."""
+"""Write selected channels or events to a new CSV file."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ import csv
 from collections.abc import Sequence
 from pathlib import Path
 
+from app.analysis.events import Event
 from app.analysis.graph_data import Series, usable_axis
 from app.analysis.statistics import Selection, selected
-from app.core.models import ImportDocument
+from app.core.models import DecimalConvention, ImportDocument
 
 
 class ExportError(Exception):
@@ -23,18 +24,16 @@ def export_csv(
 ) -> int:
     """Write one row per source row and return the number of rows.
 
-    Cells are copied exactly as they stand in the source, with its delimiter. Each
-    stream keeps its own time column. Where a stream's sample lies outside the
-    selection, both its time and its values are left empty.
+    Recorded cells are copied exactly as they stand in the source, with its delimiter.
+    Calculated values use the same decimal separator. Each stream keeps its own time column.
+    Where a stream's sample lies outside the selection, both its time and its values are left
+    empty.
     """
     if not series:
         raise ExportError("No channels were chosen.")
     timeline = series[0].timeline
     if any(s.timeline is not timeline for s in series):
         raise ExportError("Channels from different recording segments cannot share a file.")
-    if target.exists() and target.samefile(document.path):
-        raise ExportError("The original log is never overwritten. Choose another file name.")
-
     segment = timeline.segment
     headers = ["Source line"]
     columns: list[list[str]] = [[str(r.line) for r in segment.data_rows]]
@@ -55,15 +54,39 @@ def export_csv(
         for item in own:
             unit = item.channel.original_unit
             headers.append(f"{item.name} [{unit}]" if unit else item.name)
-            columns.append(_cells(item.channel.values, inside))
+            cells = _cells(item.channel.values, inside)
+            if item.channel.derivation and document.decimal is DecimalConvention.COMMA:
+                cells = [c.replace(".", ",") for c in cells]
+            columns.append(cells)
 
     rows = [row for row, keep in zip(zip(*columns), chosen) if keep]
+    _write(target, document, [headers, *rows])
+    return len(rows)
+
+
+def export_events(target: Path, document: ImportDocument, events: Sequence[Event]) -> None:
+    rows = [
+        ["Event", "Segment", "Source line", "Channel", "Time", "Time unit", "Value", "Details",
+         "Comment"]
+    ]
+    for event in events:
+        time, unit = event.time or ("", "")
+        text = f"{time:.10g}" if unit else ""
+        if document.decimal is DecimalConvention.COMMA:
+            text = text.replace(".", ",")
+        rows.append(
+            [event.kind.value, event.segment.id, str(event.line), event.channel_name, text, unit,
+             event.value, event.details, event.comment]
+        )
+    _write(target, document, rows)
+
+
+def _write(target: Path, document: ImportDocument, rows: Sequence[Sequence[str]]) -> None:
+    if target.exists() and target.samefile(document.path):
+        raise ExportError("The original log is never overwritten. Choose another file name.")
     # The BOM lets Excel recognise UTF-8.
     with target.open("w", encoding="utf-8-sig", newline="") as file:
-        writer = csv.writer(file, delimiter=document.delimiter or ",")
-        writer.writerow(headers)
-        writer.writerows(rows)
-    return len(rows)
+        csv.writer(file, delimiter=document.delimiter or ",").writerows(rows)
 
 
 def _cells(values, inside: list[bool]) -> list[str]:

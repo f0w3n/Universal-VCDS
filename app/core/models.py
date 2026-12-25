@@ -138,6 +138,16 @@ class TimeAxis:
         return "s" if self.kind is TimeKind.ELAPSED else self.original_unit or "unit unknown"
 
 
+@dataclass(frozen=True)
+class Derivation:
+    """How a calculated channel was made."""
+
+    operation: str
+    inputs: tuple[str, ...]
+    method: str
+    notes: tuple[str, ...] = ()
+
+
 @dataclass
 class Channel:
     id: str
@@ -152,6 +162,8 @@ class Channel:
     measurement_type: MeasurementType
     values: list[ParsedValue]
     quality_flags: list[str] = field(default_factory=list)
+    # None for a recorded channel. A calculated one is never part of a segment.
+    derivation: Derivation | None = None
 
     def count(self, status: ValueStatus) -> int:
         return sum(1 for v in self.values if v.status is status)

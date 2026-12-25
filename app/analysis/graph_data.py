@@ -52,22 +52,10 @@ class Timeline:
     def includes(self, segment: RecordingSegment, stream: MeasurementStream) -> bool:
         if segment is not self.segment:
             return False
-        return self.clock is None or _clock(stream) == self.clock
-
-    def marker_positions(self) -> list[tuple[float, str]]:
-        """A marker belongs to a row, so it is placed at the row's earliest time."""
-        rows = {row.line: i for i, row in enumerate(self.segment.data_rows, start=1)}
-        own = {s.id for s in self.segment.streams if self.includes(self.segment, s)}
-        found = []
-        for marker in self.segment.markers:
-            if self.clock is None:
-                found.append((float(rows[marker.row]), marker.value))
-            elif times := [t for i, t in marker.timestamps.items() if i in own]:
-                found.append((min(times), marker.value))
-        return found
+        return self.clock is None or clock_of(stream) == self.clock
 
 
-def _clock(stream: MeasurementStream) -> tuple[TimeKind, str] | None:
+def clock_of(stream: MeasurementStream) -> tuple[TimeKind, str] | None:
     axis = usable_axis(stream)
     return (axis.kind, axis.display_unit) if axis else None
 
@@ -76,7 +64,7 @@ def timelines(document: ImportDocument) -> list[Timeline]:
     found = []
     for segment in document.segments:
         if segment.data_rows and segment.channels:
-            clocks = dict.fromkeys(c for s in segment.streams if s.channels and (c := _clock(s)))
+            clocks = dict.fromkeys(c for s in segment.streams if s.channels and (c := clock_of(s)))
             found += [Timeline(segment, clock) for clock in (*clocks, None)]
     return found
 
@@ -100,10 +88,18 @@ class Series:
     numbers: np.ndarray  # NaN where the value is not a number
     # linked[i]: no known gap or backward jump between samples i and i + 1.
     linked: np.ndarray
+    # Tells apart the same channel in two logs.
+    prefix: str = ""
 
     @cached_property
     def name(self) -> str:
+        return self.prefix + self._own_name
+
+    @property
+    def _own_name(self) -> str:
         label = self.channel.display_label
+        if self.channel.derivation:
+            return f"{label} (calculated)"
         same = [c for c in self.timeline.segment.channels if c.display_label == label]
         if len(same) == 1:
             return label

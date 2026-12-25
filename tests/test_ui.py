@@ -146,7 +146,7 @@ def test_samples_use_the_time_of_their_own_stream(window):
 
 def test_markers_are_listed(window):
     window.show_document(ImportPreview(fixture_path("markers.csv")).document)
-    assert [r[0] for r in table(window.markers)] == ["1", "2"]
+    assert [(r[0], r[4]) for r in table(window.events.table)] == [("Marker", "1"), ("Marker", "2")]
 
 
 def test_cancel_keeps_the_open_log(window, monkeypatch):

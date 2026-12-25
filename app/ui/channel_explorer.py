@@ -58,33 +58,25 @@ class ChannelExplorer(QTreeWidget):
         self.setUniformRowHeights(True)
         self.currentItemChanged.connect(self._on_current)
         self.itemChanged.connect(self._on_changed)
+        self._segments: dict[str, QTreeWidgetItem] = {}
+        self._calculated: dict[str, QTreeWidgetItem] = {}
 
     def show_document(self, document: ImportDocument) -> None:
         """List a document and tick its first channel."""
         self.blockSignals(True)
         self.clear()
+        self._segments, self._calculated = {}, {}
         first = None
         for segment in document.segments:
             top = QTreeWidgetItem(self, [f"Segment {segment.id}"])
+            self._segments[segment.id] = top
             for stream in segment.streams:
                 text = stream.label
                 if stream.group_id and stream.group_id not in text:
                     text += f" ({stream.group_id})"
                 branch = QTreeWidgetItem(top, [text])
                 for channel in stream.channels:
-                    leaf = QTreeWidgetItem(
-                        branch,
-                        [
-                            channel.display_label,
-                            channel.original_unit or "",
-                            channel.measurement_type.value,
-                            f"{channel.valid_count}/{len(channel.values)}",
-                        ],
-                    )
-                    leaf.setData(
-                        0, Qt.ItemDataRole.UserRole, ChannelChoice(segment, stream, channel)
-                    )
-                    leaf.setCheckState(0, Qt.CheckState.Unchecked)
+                    leaf = _channel_item(branch, ChannelChoice(segment, stream, channel))
                     first = first or leaf
             unknown = [c for c in segment.columns if c.role is ColumnRole.UNKNOWN]
             if unknown:
@@ -102,6 +94,48 @@ class ChannelExplorer(QTreeWidget):
             self.setCurrentItem(first)
             first.setCheckState(0, Qt.CheckState.Checked)
 
+    def add_calculated(self, choice: ChannelChoice) -> None:
+        """List a calculated channel apart from the recorded ones, and tick it."""
+        branch = self._calculated.get(choice.segment.id)
+        if branch is None:
+            branch = QTreeWidgetItem(self._segments[choice.segment.id], ["Calculated"])
+            branch.setExpanded(True)
+            self._calculated[choice.segment.id] = branch
+        self.blockSignals(True)
+        leaf = _channel_item(branch, choice)
+        self.blockSignals(False)
+        self.setCurrentItem(leaf)
+        leaf.setCheckState(0, Qt.CheckState.Checked)
+
+    def remove_current(self) -> None:
+        """Remove the current channel if it is a calculated one."""
+        choice = self.current_channel
+        if choice is None or choice.channel.derivation is None:
+            return
+        leaf = self.currentItem()
+        branch = leaf.parent()
+        branch.removeChild(leaf)
+        if branch.childCount() == 0:
+            branch.parent().removeChild(branch)
+            del self._calculated[choice.segment.id]
+        self.ticked.emit(self.ticked_channels())
+
+    @property
+    def current_channel(self) -> ChannelChoice | None:
+        item = self.currentItem()
+        choice = item.data(0, Qt.ItemDataRole.UserRole) if item else None
+        return choice if isinstance(choice, ChannelChoice) else None
+
+    def channels(self) -> list[ChannelChoice]:
+        found = []
+        items = QTreeWidgetItemIterator(self)
+        while item := items.value():
+            choice = item.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(choice, ChannelChoice):
+                found.append(choice)
+            items += 1
+        return found
+
     def ticked_channels(self) -> list[ChannelChoice]:
         found = []
         items = QTreeWidgetItemIterator(self, QTreeWidgetItemIterator.IteratorFlag.Checked)
@@ -118,6 +152,23 @@ class ChannelExplorer(QTreeWidget):
         choice = item.data(0, Qt.ItemDataRole.UserRole) if item else None
         if choice is not None:
             self.chosen.emit(choice)
+
+
+def _channel_item(branch: QTreeWidgetItem, choice: ChannelChoice) -> QTreeWidgetItem:
+    channel = choice.channel
+    leaf = QTreeWidgetItem(
+        branch,
+        [
+            channel.display_label,
+            channel.original_unit or "",
+            channel.measurement_type.value,
+            f"{channel.valid_count}/{len(channel.values)}",
+        ],
+    )
+    leaf.setToolTip(0, channel.display_label)
+    leaf.setData(0, Qt.ItemDataRole.UserRole, choice)
+    leaf.setCheckState(0, Qt.CheckState.Unchecked)
+    return leaf
 
 
 class ChannelPanel(QWidget):
@@ -157,9 +208,17 @@ class ChannelPanel(QWidget):
             identity = None
         origin = [stream.label, identity, f"column {channel.column + 1}"]
         counts = {s: channel.count(s) for s in ValueStatus}
+        source = [("Source:", ", ".join(filter(None, origin)))]
+        if made := channel.derivation:
+            source = [
+                ("Calculated:", made.operation),
+                ("From:", " and ".join(made.inputs)),
+                ("Method:", made.method),
+                ("Note:", "\n".join(made.notes)),
+            ]
         self._set_facts(
             [
-                ("Source:", ", ".join(filter(None, origin))),
+                *source,
                 ("Type:", channel.measurement_type.value),
                 ("Values:", ", ".join(f"{n} {s.value}" for s, n in counts.items() if n)),
                 ("Time axis:", axis_summary(stream)),

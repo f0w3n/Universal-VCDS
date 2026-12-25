@@ -2,7 +2,9 @@
 
 Offline analysis of VCDS measuring logs. The full specification is in [INFO/Plan.md](INFO/Plan.md).
 
-**Status:** version 1.0.0: import, graphs, statistics and CSV export as a Windows program.
+**Status:** version 1.0.0 is a Windows program with import, graphs, statistics and CSV export.
+Calculated channels, event search, notes and the comparison of two logs have been added since and are
+not in that package yet.
 
 ## Install
 
@@ -65,7 +67,7 @@ program, without Python on the path. Test the zip on a computer without Python b
 | `app/core/import_service.py` | `import_file()`, the entry point for the CLI and the window |
 | `app/core/validation.py` | time axis and channel checks |
 | `app/parsers/vcds/` | encoding, delimiter, headers, segments and values |
-| `app/analysis/` | graph data and statistics, independent of the window |
+| `app/analysis/` | graph data, statistics, calculated channels, events and comparison, independent of the window |
 | `app/export/` | CSV export |
 | `app/ui/` | main window, import preview, channel explorer, graphs, tables |
 | `app/report.py` | command-line report and wording shared with the window |

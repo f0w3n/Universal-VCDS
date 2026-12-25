@@ -41,6 +41,49 @@ end. Choose **Select range** again to return to the whole log.
 There are two averages. *Mean (samples)* counts every sample equally. *Mean (time)* takes into
 account how long each value lasted, which matters when samples were taken at uneven intervals.
 
+## Calculate a new channel
+
+Choose **Analysis > Calculate channel** (Ctrl+K) for the difference or ratio of two channels, a rate of
+change or a moving average. The result appears in the list under **Calculated** and works like any
+other channel. **Analysis > Remove calculated channel** removes the one that is selected in the list.
+
+Channels from different groups are not measured at the same moment. The dialog tells how far apart the
+samples are. While a value changes quickly, that alone can cause a difference.
+
+Calculated channels are not stored. Export them if you want to keep them.
+
+## Events and notes
+
+The **Events** tab lists the markers of the log, your notes and the events you have searched for.
+
+- **Find events** (Ctrl+F) searches a ticked channel for peaks, low points and rapid changes. You choose
+  how large a change counts.
+- **Add a note:** double-click a graph, or press Ctrl+M to use the place of the cursor.
+- **Comment:** double-click an event in the list.
+- **Go to an event:** click it in the list.
+
+Notes and comments are not stored in the log. Save them with **Export > Shown events as CSV**. The
+program reminds you if you close a log with unsaved comments. A saved file cannot be opened again in the
+program.
+
+## Compare two logs
+
+Open the first log and choose **Analysis > Compare with another log**. The comparison opens in its own
+window. The open log is log 1.
+
+- Channels that are certainly the same are paired for you. For the others, choose the log 2 channel
+  yourself. The **Match** column tells why.
+- Tick the channels to compare. Each gets its own graph, with log 1 and log 2 in different colours.
+- **Move log 2 by** shifts log 2 in time, for example to put the same event at the same place.
+  **Match starts** puts the beginnings together.
+- **Difference** draws log 2 minus log 1.
+- **Select range** limits the statistics of both logs to the same part of the graph.
+
+A difference is only meaningful where both logs were recorded in a similar situation. Two drives are
+rarely alike second by second, so compare similar parts with a range instead.
+
+The window compares recorded channels only, not calculated ones, and its results cannot be saved yet.
+
 ## Save to CSV
 
 Choose **Export > Ticked channels as CSV**. If a range is selected, only that part is saved. Values

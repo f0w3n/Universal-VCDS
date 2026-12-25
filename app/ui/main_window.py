@@ -9,7 +9,7 @@ from pathlib import Path
 from types import TracebackType
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QKeySequence
+from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGroupBox,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -30,15 +31,19 @@ from PySide6.QtWidgets import (
 )
 
 from app import __version__
+from app.analysis.events import Event, EventKind, marker_events
 from app.analysis.statistics import Selection
 from app.core.models import ImportDocument, RecordingSegment, Severity, TimeKind
-from app.export.csv_export import ExportError, export_csv
+from app.export.csv_export import ExportError, export_csv, export_events
 from app.report import delimiter_name
-from app.ui.channel_explorer import ChannelExplorer, ChannelPanel, plain_label
+from app.ui.calculation_dialog import CalculationDialog
+from app.ui.channel_explorer import ChannelChoice, ChannelExplorer, ChannelPanel, plain_label
+from app.ui.comparison_window import ComparisonWindow, comparable
+from app.ui.events_panel import EventsPanel, FindEventsDialog
 from app.ui.graph_view import GraphView
 from app.ui.import_preview import ImportOptions, ImportPreview
 from app.ui.measurements import number, numeric_table, states_table
-from app.ui.tables import TableData, TableView, diagnostics_table
+from app.ui.tables import TableView, diagnostics_table
 
 _TITLE = "Universal VCDS"
 # Where a standard VCDS installation saves its logs.
@@ -53,6 +58,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.document: ImportDocument | None = None
         self._options = ImportOptions()
+        self._calculations = 0
         self._folder = _VCDS_LOGS if _VCDS_LOGS.is_dir() else Path.home()
         self.setWindowTitle(_TITLE)
         self.resize(1400, 860)
@@ -67,18 +73,24 @@ class MainWindow(QMainWindow):
         self.graph = GraphView()
         self.explorer.ticked.connect(self.graph.show_choices)
         self.graph.changed.connect(self._show_measurements)
+        # Queued, so that the mouse click is over before the question opens.
+        self.graph.note_requested.connect(self.add_note, Qt.ConnectionType.QueuedConnection)
+        self.events = EventsPanel()
+        self.events.changed.connect(self._events_changed)
+        self.events.picked.connect(self._go_to_event)
+        self.events.search_requested.connect(self.find_events)
+        self.explorer.currentItemChanged.connect(self._refresh_actions)
         self.views = QTabWidget()
         self.views.addTab(self.graph, "Graph")
         self.views.addTab(self.panel, "Samples")
         self.statistics = TableView("Statistics")
         self.states = TableView("States", stretch=1)
         self.messages = TableView("Messages", stretch=3, wrap=True)
-        self.markers = TableView("Markers", stretch=3)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.statistics, "Statistics")
         self.tabs.addTab(self.states, "States")
+        self.tabs.addTab(self.events, "Events")
         self.tabs.addTab(self.messages, "Messages")
-        self.tabs.addTab(self.markers, "Markers")
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -111,9 +123,27 @@ class MainWindow(QMainWindow):
         self.close_action.setShortcut(QKeySequence("Ctrl+W"))
         file_menu.addSeparator()
         file_menu.addAction("E&xit", self.close)
+        analysis_menu = self.menuBar().addMenu("&Analysis")
+        self.calculate_action = analysis_menu.addAction("&Calculate channel...", self.calculate)
+        self.calculate_action.setShortcut(QKeySequence("Ctrl+K"))
+        self.remove_action = analysis_menu.addAction(
+            "&Remove calculated channel", self.remove_calculated
+        )
+        analysis_menu.addSeparator()
+        self.find_action = analysis_menu.addAction("&Find events...", self.find_events)
+        self.find_action.setShortcut(QKeySequence.StandardKey.Find)
+        self.note_action = analysis_menu.addAction("Add &note at cursor...", self.add_note)
+        self.note_action.setShortcut(QKeySequence("Ctrl+M"))
+        analysis_menu.addSeparator()
+        self.compare_action = analysis_menu.addAction(
+            "Compare with another &log...", self.choose_comparison
+        )
         export_menu = self.menuBar().addMenu("&Export")
         self.export_action = export_menu.addAction("&Ticked channels as CSV...", self.export)
         self.export_action.setShortcut(QKeySequence("Ctrl+E"))
+        self.export_events_action = export_menu.addAction(
+            "&Shown events as CSV...", self.export_events
+        )
         help_menu = self.menuBar().addMenu("&Help")
         guide_action = help_menu.addAction("&User guide", self.show_guide)
         guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
@@ -132,11 +162,14 @@ class MainWindow(QMainWindow):
         return page
 
     def choose_file(self) -> None:
+        if path := self._ask_log("Open log"):
+            self.open_path(path)
+
+    def _ask_log(self, title: str) -> Path | None:
         name, _ = QFileDialog.getOpenFileName(
-            self, "Open log", str(self._folder), "CSV logs (*.csv);;All files (*)"
+            self, title, str(self._folder), "CSV logs (*.csv);;All files (*)"
         )
-        if name:
-            self.open_path(Path(name))
+        return Path(name) if name else None
 
     def change_settings(self) -> None:
         if self.document:
@@ -144,15 +177,44 @@ class MainWindow(QMainWindow):
 
     def open_path(self, path: Path, options: ImportOptions = ImportOptions()) -> None:
         """Preview a file and show it if the user accepts. A cancel keeps the current log."""
+        accepted = self._preview(path, options)
+        if accepted and self._may_discard_comments():
+            self.show_document(*accepted)
+
+    def _preview(
+        self, path: Path, options: ImportOptions = ImportOptions()
+    ) -> tuple[ImportDocument, ImportOptions] | None:
         try:
             preview = ImportPreview(path, options, self)
         except OSError as error:
             QMessageBox.critical(self, _TITLE, f"The file cannot be read.\n\n{error}")
-            return
+            return None
         self._folder = path.parent
-        if preview.exec():
-            self.show_document(preview.document, preview.options)
+        accepted = (preview.document, preview.options) if preview.exec() else None
         preview.deleteLater()
+        return accepted
+
+    def choose_comparison(self) -> None:
+        if self.document and (path := self._ask_log("Choose the log to compare with")):
+            self.compare_with(path)
+
+    def compare_with(self, path: Path) -> None:
+        """Open a window that compares the current log, as log 1, with another file."""
+        accepted = self._preview(path)
+        if not accepted:
+            return
+        other = accepted[0]
+        for document in (self.document, other):
+            if not comparable(document):
+                QMessageBox.information(
+                    self, _TITLE, f"{document.filename} has no measurements to compare."
+                )
+                return
+        comparison = ComparisonWindow(
+            self.document, other, frozenset(self.graph.ticked_ids), self
+        )
+        comparison.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        comparison.show()
 
     def show_document(
         self, document: ImportDocument, options: ImportOptions = ImportOptions()
@@ -162,24 +224,26 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{document.filename} - {_TITLE}")
         self._show_information(document)
         self.panel.clear()
+        self._calculations = 0
         self.graph.show_document(document)
         self.explorer.show_document(document)
+        self.events.reset(marker_events(document))
 
         messages = diagnostics_table(document)
         self.messages.show_table(messages)
         self.tabs.setTabText(self.tabs.indexOf(self.messages), f"Messages ({len(messages.rows)})")
-        markers = _markers_table(document)
-        self.markers.show_table(markers)
-        self.tabs.setTabText(self.tabs.indexOf(self.markers), f"Markers ({len(markers.rows)})")
         self.pages.setCurrentWidget(self.workspace)
         self._refresh_actions()
 
     def close_log(self) -> None:
+        if not self._may_discard_comments():
+            return
         self.document = None
         self._options = ImportOptions()
         self.setWindowTitle(_TITLE)
         self.explorer.clear()
         self.graph.clear()
+        self.events.reset()
         self.panel.clear()
         self.pages.setCurrentIndex(0)
         self._refresh_actions()
@@ -214,6 +278,14 @@ class MainWindow(QMainWindow):
         self.settings_action.setEnabled(self.document is not None)
         self.close_action.setEnabled(self.document is not None)
         self.export_action.setEnabled(bool(self.graph.series))
+        self.export_events_action.setEnabled(bool(self.events.shown))
+        self.calculate_action.setEnabled(self.document is not None)
+        self.compare_action.setEnabled(self.document is not None)
+        self.find_action.setEnabled(self.document is not None)
+        self.events.find_button.setEnabled(self.document is not None)
+        self.note_action.setEnabled(bool(self.graph.panels))
+        current = self.explorer.current_channel
+        self.remove_action.setEnabled(bool(current and current.channel.derivation))
 
     def _show_measurements(self) -> None:
         series, selection = self.graph.series, self.graph.selection
@@ -222,18 +294,136 @@ class MainWindow(QMainWindow):
         self.states.show_table(states_table(series, selection))
         self.tabs.setTabText(self.tabs.indexOf(self.statistics), f"Statistics ({scope})")
         self.tabs.setTabText(self.tabs.indexOf(self.states), f"States ({scope})")
+        self._show_events()
+
+    def _show_events(self) -> None:
+        self.events.refresh(self.graph.ticked_ids, self.graph.timeline, self.graph.selection)
+        self.tabs.setTabText(self.tabs.indexOf(self.events), self.events.title)
         self._refresh_actions()
+
+    def _events_changed(self) -> None:
+        self.graph.show_events(self.events.events)
+        self._show_events()
+
+    def _go_to_event(self, event: Event) -> None:
+        timeline = self.graph.timeline
+        if timeline and (position := event.position(timeline)) is not None:
+            self.graph.go_to(position)
+
+    def calculate(self) -> None:
+        if not self.document:
+            return
+        dialog = CalculationDialog(
+            self.explorer.channels(),
+            self.explorer.current_channel,
+            f"calculated{self._calculations + 1}",
+            self,
+        )
+        if dialog.exec() and dialog.channel:
+            self._calculations += 1
+            source = dialog.source
+            self.explorer.add_calculated(
+                ChannelChoice(source.segment, source.stream, dialog.channel)
+            )
+        dialog.deleteLater()
+
+    def remove_calculated(self) -> None:
+        current = self.explorer.current_channel
+        if not current or not current.channel.derivation:
+            return
+        if count := self.events.commented(current.channel):
+            answer = QMessageBox.question(
+                self,
+                _TITLE,
+                f"{count} commented event(s) of this channel will be removed too. Continue?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.explorer.remove_current()
+        self.events.remove_channel(current.channel)
+
+    def find_events(self) -> None:
+        if not self.document:
+            return
+        dialog = FindEventsDialog(self.graph.series, self.graph.selection, self)
+        if dialog.exec():
+            added = self.events.add(dialog.found)
+            self.tabs.setCurrentWidget(self.events)
+            self.statusBar().showMessage(f"Added {added} event(s)", 10_000)
+        dialog.deleteLater()
+
+    def add_note(self) -> None:
+        """Attach a note to the sample at the cursor."""
+        x = self.graph.cursor_x
+        places = (
+            (s, i) for s in self.graph.series if x is not None and (i := s.nearest(x)) is not None
+        )
+        series, index = next(places, (None, None))
+        if series is None:
+            self.statusBar().showMessage("Move the cursor to a sample in the graph first", 10_000)
+            return
+        text, accepted = QInputDialog.getMultiLineText(
+            self, "Add note", f"Note at {series.moment(index)}:"
+        )
+        if accepted and text.strip():
+            segment = series.timeline.segment
+            note = Event(EventKind.NOTE, segment, index, series.stream, comment=text.strip())
+            self.events.add([note])
+
+    def _may_discard_comments(self) -> bool:
+        """Offer to save comments that would otherwise be lost. False cancels the action."""
+        if not self.events.unsaved:
+            return True
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self,
+            _TITLE,
+            "Your notes and comments have not been saved. Save them as CSV first?",
+            buttons.Save | buttons.Discard | buttons.Cancel,
+        )
+        if answer == buttons.Save:
+            self._save_events(self.events.events)
+            return not self.events.unsaved
+        return answer == buttons.Discard
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._may_discard_comments():
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
+    def export_events(self) -> None:
+        self._save_events(self.events.shown)
+
+    def _save_events(self, events: list[Event]) -> None:
+        if not self.document or not events:
+            return
+        name = self._ask_target(f"Export {len(events)} event(s)", "_events")
+        if not name:
+            return
+        try:
+            export_events(Path(name), self.document, events)
+        except (ExportError, OSError) as error:
+            QMessageBox.critical(self, _TITLE, f"The file was not saved.\n\n{error}")
+            return
+        saved = {id(e) for e in events}
+        if all(id(e) in saved for e in self.events.events if e.comment):
+            self.events.unsaved = False
+        self.statusBar().showMessage(f"Saved {len(events)} event(s) to {name}", 10_000)
+
+    def _ask_target(self, title: str, ending: str) -> str:
+        path = self.document.path
+        suggestion = path.with_name(path.stem + ending + ".csv")
+        return QFileDialog.getSaveFileName(self, title, str(suggestion), "CSV (*.csv)")[0]
 
     def export(self) -> None:
         """Save the ticked channels of the shown X axis, limited to the selected range."""
         series, selection = self.graph.series, self.graph.selection
         if not self.document or not series:
             return
-        ending = "_range" if selection else "_export"
-        suggestion = self.document.path.with_name(self.document.path.stem + ending + ".csv")
-        name, _ = QFileDialog.getSaveFileName(
-            self, f"Export {len(series)} channel(s), {_scope(selection)}", str(suggestion),
-            "CSV (*.csv)",
+        name = self._ask_target(
+            f"Export {len(series)} channel(s), {_scope(selection)}",
+            "_range" if selection else "_export",
         )
         if not name:
             return
@@ -303,18 +493,6 @@ def _duration(segment: RecordingSegment) -> str | None:
     minutes, seconds = divmod(round(span), 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours}:{minutes:02d}:{seconds:02d}"
-
-
-def _markers_table(document: ImportDocument) -> TableData:
-    rows = []
-    for segment in document.segments:
-        labels = {s.id: s.label for s in segment.streams}
-        for marker in segment.markers:
-            times = ", ".join(f"{labels[i]}: {t:.2f}" for i, t in marker.timestamps.items())
-            rows.append((marker.value, segment.id, str(marker.row), times or "no time"))
-    return TableData(
-        ("Marker", "Segment", "Line", "Time in each stream"), rows, numeric_columns=frozenset({2})
-    )
 
 
 def _show_unexpected_error(
