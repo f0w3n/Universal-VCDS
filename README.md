@@ -2,33 +2,26 @@
 
 Offline analysis of VCDS measuring logs. The full specification is in [INFO/Plan.md](INFO/Plan.md).
 
-**Status:** phases 1 to 4 are done: the importer, its data model, a command-line report, and a window
-with graphs, statistics and CSV export. The Windows release comes next.
+**Status:** version 1.0.0: import, graphs, statistics and CSV export as a Windows program.
+
+## Install
+
+Needs 64-bit Windows 10 or 11. Python is not needed.
+
+1. Extract the whole `Universal-VCDS-1.0.0-windows.zip`, for example to your Documents folder.
+2. Start `Universal VCDS.exe`. Keep it in the same folder as `_internal`.
+
+The program is not digitally signed, so Windows may warn about it the first time. To remove it,
+delete the folder.
 
 ## Use
 
-Install once, as described under [Develop](#develop), then open the window:
-
-```powershell
-.venv\Scripts\python main.py
-```
-
-**File > Open log** first shows a preview: how each column was read, the source rows and any
-messages. The log opens when you accept it. If a setting is ambiguous, choose it in the preview;
-importing is blocked until then. **File > Import settings** reopens the preview later.
-
-Tick channels in the list to draw and measure them.
-
-| To do this | Do this |
-|---|---|
-| Zoom, pan | mouse wheel, drag |
-| Read values | move the mouse over a graph, or use the left and right arrow keys |
-| Measure a part of the log | **Select range**, then drag its edges or type the ends |
-| Save the ticked channels | **Export > Ticked channels as CSV**; a selected range limits it |
+See the [user guide](docs/user_guide.md), which is also in the program under **Help**.
 
 ### Command line
 
-With a file, the program prints a report instead. This needs only Python 3.10 or newer.
+From the source code, the program can print an import report instead. This needs only Python 3.13,
+no extra packages.
 
 ```powershell
 python main.py "C:\Ross-Tech\VCDS\Logs\my_log.CSV"
@@ -48,10 +41,23 @@ Exit codes: 0 imported, 1 not imported, 2 wrong arguments, 3 imported or read bu
 ## Develop
 
 ```powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest
+.venv\Scripts\python main.py
 ```
+
+### Release
+
+Change `__version__` in `app/__init__.py`, then:
+
+```powershell
+.venv\Scripts\python release\build.py
+powershell -ExecutionPolicy Bypass -File release\check.ps1
+```
+
+The first builds the program and its zip into `dist`. The second opens every test log in the built
+program, without Python on the path. Test the zip on a computer without Python before sharing it.
 
 | Path | Contents |
 |---|---|
@@ -64,6 +70,8 @@ python -m venv .venv
 | `app/ui/` | main window, import preview, channel explorer, graphs, tables |
 | `app/report.py` | command-line report and wording shared with the window |
 | `main.py` | starts the window or prints the report |
+| `release/` | Windows build, package check and third-party licences |
+| `tools/make_icon.py` | draws the program icon |
 | `tools/anonymize_log.py` | cuts an anonymised test excerpt from a genuine log |
 
 See [docs/analysis_definitions.md](docs/analysis_definitions.md) for how values are calculated,

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import sys
+import traceback
 from collections.abc import Iterable
 from pathlib import Path
+from types import TracebackType
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -20,10 +24,12 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTabWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
+from app import __version__
 from app.analysis.statistics import Selection
 from app.core.models import ImportDocument, RecordingSegment, Severity, TimeKind
 from app.export.csv_export import ExportError, export_csv
@@ -37,6 +43,9 @@ from app.ui.tables import TableData, TableView, diagnostics_table
 _TITLE = "Universal VCDS"
 # Where a standard VCDS installation saves its logs.
 _VCDS_LOGS = Path("C:/Ross-Tech/VCDS/Logs")
+_ICON = Path(__file__).with_name("icon.ico")
+_GUIDE = Path(__file__).parents[2] / "docs" / "user_guide.md"
+_showing_error = False
 
 
 class MainWindow(QMainWindow):
@@ -105,6 +114,10 @@ class MainWindow(QMainWindow):
         export_menu = self.menuBar().addMenu("&Export")
         self.export_action = export_menu.addAction("&Ticked channels as CSV...", self.export)
         self.export_action.setShortcut(QKeySequence("Ctrl+E"))
+        help_menu = self.menuBar().addMenu("&Help")
+        guide_action = help_menu.addAction("&User guide", self.show_guide)
+        guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
+        help_menu.addAction("&About", self.show_about)
 
     def _start_page(self) -> QWidget:
         page = QWidget()
@@ -170,6 +183,32 @@ class MainWindow(QMainWindow):
         self.panel.clear()
         self.pages.setCurrentIndex(0)
         self._refresh_actions()
+
+    def show_guide(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("User guide")
+        dialog.resize(720, 640)
+        text = QTextBrowser()
+        text.setMarkdown(_GUIDE.read_text(encoding="utf-8"))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(text)
+        layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            f"About {_TITLE}",
+            f"<h3>{_TITLE} {__version__}</h3>"
+            "<p>Offline analysis of measuring logs saved by VCDS. "
+            "Logs are only read, never changed or sent anywhere.</p>"
+            "<p>An independent program, not made or endorsed by Ross-Tech.</p>"
+            "<p>Built with Python, Qt for Python (LGPL), pyqtgraph and NumPy. "
+            "Their licences are in the program's licenses folder.</p>",
+        )
 
     def _refresh_actions(self) -> None:
         self.settings_action.setEnabled(self.document is not None)
@@ -278,9 +317,33 @@ def _markers_table(document: ImportDocument) -> TableData:
     )
 
 
+def _show_unexpected_error(
+    kind: type[BaseException], error: BaseException, trace: TracebackType | None
+) -> None:
+    """Without a console an error would otherwise pass unnoticed."""
+    if sys.stderr is not None:
+        sys.__excepthook__(kind, error, trace)
+    global _showing_error
+    if _showing_error:  # a drawing error would otherwise open a new box on every repaint
+        return
+    _showing_error = True
+    box = QMessageBox(
+        QMessageBox.Icon.Critical,
+        _TITLE,
+        "Something went wrong in the program. Your log has not been changed.\n\n"
+        "Results shown after this may be incomplete, so open the log again.",
+    )
+    box.setDetailedText("".join(traceback.format_exception(kind, error, trace)))
+    box.exec()
+    _showing_error = False
+
+
 def run(path: Path | None = None, options: ImportOptions = ImportOptions()) -> int:
     application = QApplication.instance() or QApplication(sys.argv[:1])
     application.setApplicationName(_TITLE)
+    application.setApplicationVersion(__version__)
+    application.setWindowIcon(QIcon(str(_ICON)))
+    sys.excepthook = _show_unexpected_error
     window = MainWindow()
     window.show()
     if path:

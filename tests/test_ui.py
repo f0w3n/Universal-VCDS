@@ -1,6 +1,7 @@
 """The window shows what the importer found. Runs without a visible display."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -8,8 +9,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTextBrowser
 
+from app import __version__
 from app.core.models import DecimalConvention
 from app.ui import main_window
 from app.ui.channel_explorer import ChannelChoice, ColumnChoice
@@ -200,3 +203,58 @@ def test_main_opens_the_window_with_the_given_settings(monkeypatch):
     assert main(["--window", "a.csv", "--decimal", "comma"]) == 0
     assert calls[0] == (None, ImportOptions())
     assert calls[1][1].decimal is DecimalConvention.COMMA
+
+
+def test_packaged_program_opens_a_file_in_the_window(monkeypatch):
+    """A log dropped on the icon of the packaged program."""
+    from main import main
+
+    calls = []
+    monkeypatch.setattr(main_window, "run", lambda path, options: calls.append(path) or 0)
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    assert main(["a.csv"]) == 0
+    assert calls == [Path("a.csv")]
+
+
+def test_user_guide_is_shown(window, monkeypatch):
+    texts = []
+
+    def read(dialog):
+        texts.append(dialog.findChild(QTextBrowser).toPlainText())
+
+    monkeypatch.setattr(QDialog, "exec", read)
+    window.show_guide()
+    assert "Open a log" in texts[0] and "**" not in texts[0]
+
+
+def test_about_shows_the_version(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "about", lambda *a: shown.append(a[2]))
+    window.show_about()
+    assert __version__ in shown[0]
+
+
+def test_icon_can_be_read(qt):
+    sizes = {s.width() for s in QIcon(str(main_window._ICON)).availableSizes()}
+    assert {16, 32, 256} <= sizes
+
+
+def test_unexpected_errors_are_shown_once(qt, monkeypatch):
+    shown = []
+
+    def execute(box):
+        shown.append(box.detailedText())
+        fail()  # a second error while the box is open
+
+    def fail():
+        try:
+            raise ValueError("test problem")
+        except ValueError as error:
+            main_window._show_unexpected_error(type(error), error, error.__traceback__)
+
+    monkeypatch.setattr("sys.stderr", None)
+    monkeypatch.setattr(QMessageBox, "exec", execute)
+    fail()
+    assert len(shown) == 1 and "ValueError: test problem" in shown[0]
+    fail()
+    assert len(shown) == 2

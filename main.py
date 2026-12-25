@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from app import __version__
 from app.core.import_service import import_file
 from app.core.models import DecimalConvention
 from app.parsers.vcds.csv_inspector import DELIMITERS
@@ -22,6 +23,7 @@ def main(arguments: list[str] | None = None) -> int:
         description="Inspect a VCDS CSV log without modifying it. "
         "Without a file the program opens its window.",
     )
+    parser.add_argument("--version", action="version", version=f"Universal VCDS {__version__}")
     parser.add_argument("file", nargs="?", help="CSV file to print a report about")
     parser.add_argument("--window", action="store_true", help="open the file in the window instead")
     parser.add_argument("--encoding", help="override the detected encoding, e.g. cp1250")
@@ -32,7 +34,9 @@ def main(arguments: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     delimiter = DELIMITERS.get(options.delimiter)
     decimal = DecimalConvention(options.decimal) if options.decimal else None
-    if options.window or options.file is None:
+    # The packaged program has no console, so a log dropped on its icon opens in the window.
+    packaged = getattr(sys, "frozen", False)
+    if options.window or options.file is None or packaged:
         # Imported here so that reports work without Qt installed.
         from app.ui.import_preview import ImportOptions
         from app.ui.main_window import run
