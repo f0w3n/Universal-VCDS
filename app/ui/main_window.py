@@ -1,4 +1,4 @@
-"""Main window: open a log, see what it contains and inspect each channel."""
+"""Main window: open a log, inspect its channels, draw and measure them."""
 
 from __future__ import annotations
 
@@ -24,10 +24,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.analysis.statistics import Selection
 from app.core.models import ImportDocument, RecordingSegment, Severity, TimeKind
+from app.export.csv_export import ExportError, export_csv
 from app.report import delimiter_name
 from app.ui.channel_explorer import ChannelExplorer, ChannelPanel, plain_label
+from app.ui.graph_view import GraphView
 from app.ui.import_preview import ImportOptions, ImportPreview
+from app.ui.measurements import number, numeric_table, states_table
 from app.ui.tables import TableData, TableView, diagnostics_table
 
 _TITLE = "Universal VCDS"
@@ -42,7 +46,7 @@ class MainWindow(QMainWindow):
         self._options = ImportOptions()
         self._folder = _VCDS_LOGS if _VCDS_LOGS.is_dir() else Path.home()
         self.setWindowTitle(_TITLE)
-        self.resize(1200, 760)
+        self.resize(1400, 860)
 
         self._build_menu()
         self.information = QFormLayout()
@@ -51,9 +55,19 @@ class MainWindow(QMainWindow):
         self.explorer = ChannelExplorer()
         self.panel = ChannelPanel()
         self.explorer.chosen.connect(self.panel.show_choice)
+        self.graph = GraphView()
+        self.explorer.ticked.connect(self.graph.show_choices)
+        self.graph.changed.connect(self._show_measurements)
+        self.views = QTabWidget()
+        self.views.addTab(self.graph, "Graph")
+        self.views.addTab(self.panel, "Samples")
+        self.statistics = TableView("Statistics")
+        self.states = TableView("States", stretch=1)
         self.messages = TableView("Messages", stretch=3, wrap=True)
         self.markers = TableView("Markers", stretch=3)
         self.tabs = QTabWidget()
+        self.tabs.addTab(self.statistics, "Statistics")
+        self.tabs.addTab(self.states, "States")
         self.tabs.addTab(self.messages, "Messages")
         self.tabs.addTab(self.markers, "Markers")
 
@@ -63,9 +77,10 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(box)
         left_layout.addWidget(self.explorer, stretch=1)
         right = QSplitter(Qt.Orientation.Vertical)
-        right.addWidget(self.panel)
+        right.addWidget(self.views)
         right.addWidget(self.tabs)
-        right.setSizes([500, 200])
+        right.setSizes([540, 180])
+        right.setStretchFactor(0, 1)
         self.workspace = QSplitter()
         self.workspace.addWidget(left)
         self.workspace.addWidget(right)
@@ -87,6 +102,9 @@ class MainWindow(QMainWindow):
         self.close_action.setShortcut(QKeySequence("Ctrl+W"))
         file_menu.addSeparator()
         file_menu.addAction("E&xit", self.close)
+        export_menu = self.menuBar().addMenu("&Export")
+        self.export_action = export_menu.addAction("&Ticked channels as CSV...", self.export)
+        self.export_action.setShortcut(QKeySequence("Ctrl+E"))
 
     def _start_page(self) -> QWidget:
         page = QWidget()
@@ -131,14 +149,15 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{document.filename} - {_TITLE}")
         self._show_information(document)
         self.panel.clear()
+        self.graph.show_document(document)
         self.explorer.show_document(document)
 
         messages = diagnostics_table(document)
         self.messages.show_table(messages)
-        self.tabs.setTabText(0, f"Messages ({len(messages.rows)})")
+        self.tabs.setTabText(self.tabs.indexOf(self.messages), f"Messages ({len(messages.rows)})")
         markers = _markers_table(document)
         self.markers.show_table(markers)
-        self.tabs.setTabText(1, f"Markers ({len(markers.rows)})")
+        self.tabs.setTabText(self.tabs.indexOf(self.markers), f"Markers ({len(markers.rows)})")
         self.pages.setCurrentWidget(self.workspace)
         self._refresh_actions()
 
@@ -147,6 +166,7 @@ class MainWindow(QMainWindow):
         self._options = ImportOptions()
         self.setWindowTitle(_TITLE)
         self.explorer.clear()
+        self.graph.clear()
         self.panel.clear()
         self.pages.setCurrentIndex(0)
         self._refresh_actions()
@@ -154,12 +174,46 @@ class MainWindow(QMainWindow):
     def _refresh_actions(self) -> None:
         self.settings_action.setEnabled(self.document is not None)
         self.close_action.setEnabled(self.document is not None)
+        self.export_action.setEnabled(bool(self.graph.series))
+
+    def _show_measurements(self) -> None:
+        series, selection = self.graph.series, self.graph.selection
+        scope = _scope(selection)
+        self.statistics.show_table(numeric_table(series, selection))
+        self.states.show_table(states_table(series, selection))
+        self.tabs.setTabText(self.tabs.indexOf(self.statistics), f"Statistics ({scope})")
+        self.tabs.setTabText(self.tabs.indexOf(self.states), f"States ({scope})")
+        self._refresh_actions()
+
+    def export(self) -> None:
+        """Save the ticked channels of the shown X axis, limited to the selected range."""
+        series, selection = self.graph.series, self.graph.selection
+        if not self.document or not series:
+            return
+        ending = "_range" if selection else "_export"
+        suggestion = self.document.path.with_name(self.document.path.stem + ending + ".csv")
+        name, _ = QFileDialog.getSaveFileName(
+            self, f"Export {len(series)} channel(s), {_scope(selection)}", str(suggestion),
+            "CSV (*.csv)",
+        )
+        if not name:
+            return
+        try:
+            rows = export_csv(Path(name), self.document, series, selection)
+        except (ExportError, OSError) as error:
+            QMessageBox.critical(self, _TITLE, f"The file was not saved.\n\n{error}")
+            return
+        self.statusBar().showMessage(f"Saved {rows} rows to {name}", 10_000)
 
     def _show_information(self, document: ImportDocument) -> None:
         while self.information.rowCount():
             self.information.removeRow(0)
         for name, value in _information(document):
             self.information.addRow(name, plain_label(value))
+
+
+def _scope(selection: Selection | None) -> str:
+    return f"{number(selection[0])} to {number(selection[1])}" if selection else "whole log"
 
 
 def _information(document: ImportDocument) -> list[tuple[str, str]]:

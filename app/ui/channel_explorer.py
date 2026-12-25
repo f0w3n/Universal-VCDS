@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QTreeWidget,
     QTreeWidgetItem,
+    QTreeWidgetItemIterator,
     QVBoxLayout,
     QWidget,
 )
@@ -23,7 +24,7 @@ from app.core.models import (
     RecordingSegment,
     ValueStatus,
 )
-from app.report import axis_summary, axis_unit, channel_identity, interval_summary
+from app.report import axis_summary, channel_identity, interval_summary
 from app.ui.tables import TableData, TableView
 
 
@@ -47,6 +48,8 @@ Choice = ChannelChoice | ColumnChoice
 
 class ChannelExplorer(QTreeWidget):
     chosen = Signal(object)
+    # The channels ticked for drawing, in the order of the tree.
+    ticked = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -54,8 +57,11 @@ class ChannelExplorer(QTreeWidget):
         self.setHeaderLabels(["Channel", "Unit", "Type", "Valid"])
         self.setUniformRowHeights(True)
         self.currentItemChanged.connect(self._on_current)
+        self.itemChanged.connect(self._on_changed)
 
     def show_document(self, document: ImportDocument) -> None:
+        """List a document and tick its first channel."""
+        self.blockSignals(True)
         self.clear()
         first = None
         for segment in document.segments:
@@ -78,6 +84,7 @@ class ChannelExplorer(QTreeWidget):
                     leaf.setData(
                         0, Qt.ItemDataRole.UserRole, ChannelChoice(segment, stream, channel)
                     )
+                    leaf.setCheckState(0, Qt.CheckState.Unchecked)
                     first = first or leaf
             unknown = [c for c in segment.columns if c.role is ColumnRole.UNKNOWN]
             if unknown:
@@ -90,8 +97,22 @@ class ChannelExplorer(QTreeWidget):
         self.expandAll()
         for column in range(self.columnCount()):
             self.resizeColumnToContents(column)
+        self.blockSignals(False)
         if first:
             self.setCurrentItem(first)
+            first.setCheckState(0, Qt.CheckState.Checked)
+
+    def ticked_channels(self) -> list[ChannelChoice]:
+        found = []
+        items = QTreeWidgetItemIterator(self, QTreeWidgetItemIterator.IteratorFlag.Checked)
+        while item := items.value():
+            found.append(item.data(0, Qt.ItemDataRole.UserRole))
+            items += 1
+        return found
+
+    def _on_changed(self, _item: QTreeWidgetItem, column: int) -> None:
+        if column == 0:
+            self.ticked.emit(self.ticked_channels())
 
     def _on_current(self, item: QTreeWidgetItem | None) -> None:
         choice = item.data(0, Qt.ItemDataRole.UserRole) if item else None
@@ -153,7 +174,7 @@ class ChannelPanel(QWidget):
                 zip(choice.segment.data_rows, times, channel.values), start=1
             )
         ]
-        heading = f"Time [{axis_unit(axis).strip('[]')}]" if axis else "Time (none)"
+        heading = f"Time [{axis.display_unit}]" if axis else "Time (none)"
         self.samples.show_table(
             TableData(
                 ("Sample", "Line", heading, _with_unit("Value", channel.original_unit), "Status"),

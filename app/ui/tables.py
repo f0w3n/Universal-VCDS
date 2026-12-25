@@ -20,6 +20,7 @@ SEVERITY_ICONS = {
 }
 
 _COLUMN_PADDING = 14
+_ROW_HEIGHT = 24
 _MEASURED_ROWS = 100
 _MAX_COLUMN_WIDTH = 320
 
@@ -92,6 +93,7 @@ class TableView(QTableView):
         self.setAlternatingRowColors(True)
         self.setWordWrap(wrap)
         self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(_ROW_HEIGHT)
         self.horizontalHeader().setHighlightSections(False)
         self.horizontalHeader().setResizeContentsPrecision(_MEASURED_ROWS)
         self.horizontalHeader().setDefaultAlignment(

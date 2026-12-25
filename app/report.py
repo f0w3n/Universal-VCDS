@@ -12,8 +12,6 @@ from app.core.models import (
     MeasurementStream,
     RecordingSegment,
     Severity,
-    TimeAxis,
-    TimeKind,
 )
 from app.core.validation import summarise_intervals
 from app.parsers.vcds.csv_inspector import DELIMITER_NAMES
@@ -106,11 +104,6 @@ def _segment(number: int, segment: RecordingSegment) -> list[str]:
     return lines
 
 
-def axis_unit(axis: TimeAxis) -> str:
-    """Unit to show for a time axis. VCDS elapsed time is in seconds."""
-    return "s" if axis.kind is TimeKind.ELAPSED else axis.original_unit or "[unit unknown]"
-
-
 def axis_summary(stream: MeasurementStream) -> str:
     axis = stream.time_axis
     if axis is None or not axis.is_usable:
@@ -118,7 +111,7 @@ def axis_summary(stream: MeasurementStream) -> str:
     numbers = [n for n in axis.numbers if n is not None]
     return (
         f"{axis.original_label} in column {axis.column + 1}, {axis.kind.value}, "
-        f"{min(numbers):.2f} to {max(numbers):.2f} {axis_unit(axis)}"
+        f"{min(numbers):.2f} to {max(numbers):.2f} {axis.display_unit}"
     )
 
 
@@ -128,7 +121,7 @@ def interval_summary(stream: MeasurementStream) -> str | None:
         return None
     return (
         f"min {summary.minimum:.2f}, median {summary.median:.2f}, "
-        f"max {summary.maximum:.2f} {axis_unit(stream.time_axis)}"
+        f"max {summary.maximum:.2f} {stream.time_axis.display_unit}"
     )
 
 

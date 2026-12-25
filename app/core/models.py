@@ -132,6 +132,11 @@ class TimeAxis:
     def is_usable(self) -> bool:
         return any(v.number is not None for v in self.values)
 
+    @property
+    def display_unit(self) -> str:
+        """VCDS elapsed time is in seconds, whatever the header says."""
+        return "s" if self.kind is TimeKind.ELAPSED else self.original_unit or "unit unknown"
+
 
 @dataclass
 class Channel:
