@@ -10,7 +10,14 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTextBrowser
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QListWidget,
+    QMessageBox,
+    QPlainTextEdit,
+    QTextBrowser,
+)
 
 from app import __version__
 from app.core.models import DecimalConvention
@@ -232,6 +239,22 @@ def test_about_shows_the_version(window, monkeypatch):
     monkeypatch.setattr(QMessageBox, "about", lambda *a: shown.append(a[2]))
     window.show_about()
     assert __version__ in shown[0]
+
+
+def test_licences_are_shown(window, monkeypatch):
+    texts = []
+
+    def read(dialog):
+        names = dialog.findChild(QListWidget)
+        for row in range(names.count()):
+            names.setCurrentRow(row)
+            texts.append(dialog.findChild(QPlainTextEdit).toPlainText())
+
+    monkeypatch.setattr(QDialog, "exec", read)
+    window.show_licences()
+    assert texts[0].startswith("Universal VCDS contains the following software")
+    assert any("GNU LESSER GENERAL PUBLIC LICENSE" in t for t in texts)
+    assert all(texts)
 
 
 def test_icon_can_be_read(qt):

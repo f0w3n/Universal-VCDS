@@ -1,10 +1,11 @@
 Universal VCDS contains the following software, each under its own licence.
-The licence texts are in this folder.
+The licence texts are in the program under Help > Licences.
 
 Qt 6 and Qt for Python (PySide6, Shiboken)   LGPL-3.0        https://code.qt.io
-  Used unmodified, as separate files in _internal\PySide6 and _internal\shiboken6.
-  You may replace them with your own compatible build. The LGPL adds to the
-  GPL-3.0, so both texts are included.
+  Used unmodified. The LGPL lets you use your own compatible build instead. For
+  that, ask whoever gave you the program for its folder version, where these are
+  separate files that you can replace. The LGPL adds to the GPL-3.0, so both
+  texts are included.
 pyqtgraph                                    MIT             https://github.com/pyqtgraph/pyqtgraph
 NumPy, with OpenBLAS and other parts         BSD-3-Clause    https://github.com/numpy/numpy
 Python                                       PSF-2.0         https://www.python.org

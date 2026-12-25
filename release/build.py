@@ -1,6 +1,7 @@
-"""Build the Windows program and a zip of it into dist/.
+"""Build the Windows program into dist/ as one file.
 
 Run with the project's own environment: .venv\\Scripts\\python release\\build.py
+With --folder, Qt and the other parts stay as separate files in a folder beside the program.
 """
 
 import shutil
@@ -11,21 +12,15 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 ROOT = HERE.parent
-sys.path.insert(0, str(ROOT))
-from app import __version__
-
-NAME = "Universal VCDS"
+WORK = ROOT / "build"
 DIST = ROOT / "dist"
 
 
-def main() -> int:
-    options = ["--noconfirm", "--distpath", DIST, "--workpath", ROOT / "build"]
-    subprocess.run(
-        [sys.executable, "-m", "PyInstaller", *options, HERE / "universal_vcds.spec"], check=True
-    )
-    program = DIST / NAME
-    shutil.copytree(HERE / "licenses", program / "licenses")
-    shutil.copy(Path(sys.base_prefix) / "LICENSE.txt", program / "licenses" / "Python.txt")
+def collect_licenses(target: Path) -> None:
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(HERE / "licenses", target)
+    shutil.copy(Path(sys.base_prefix) / "LICENSE.txt", target / "Python.txt")
     for package in ("numpy", "pyqtgraph"):
         texts = [
             f for f in distribution(package).files or ()
@@ -34,13 +29,19 @@ def main() -> int:
         if not texts:
             raise SystemExit(f"No licence found for {package}.")
         for file in texts:
-            target = program / "licenses" / package / Path(*file.parts[2:])
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(file.locate(), target)
-    archive = shutil.make_archive(
-        str(DIST / f"Universal-VCDS-{__version__}-windows"), "zip", DIST, NAME
-    )
-    print(f"\nProgram: {program / (NAME + '.exe')}\nZip:     {archive}")
+            copy = target / package / Path(*file.parts[2:])
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(file.locate(), copy)
+
+
+def main() -> int:
+    collect_licenses(WORK / "licenses")
+    folder = sys.argv[1:] == ["--folder"]
+    options = ["--noconfirm", "--distpath", DIST, "--workpath", WORK]
+    spec = [HERE / "universal_vcds.spec", *(["--", "--folder"] if folder else [])]
+    subprocess.run([sys.executable, "-m", "PyInstaller", *options, *spec], check=True)
+    program = DIST / ("Universal VCDS folder version" if folder else "Universal VCDS.exe")
+    print(f"\nProgram: {program}")
     return 0
 
 

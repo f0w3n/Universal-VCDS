@@ -34,6 +34,14 @@ from app.ui.tables import TableData, TableView
 _HEADERS = ("Event", "Channel", "Time", "Line", "Value", "Details", "Comment")
 
 
+def events_table(events: Sequence[Event]) -> TableData:
+    rows = [
+        (e.kind.value, e.channel_name, e.moment, str(e.line), e.value, e.details, e.comment)
+        for e in events
+    ]
+    return TableData(_HEADERS, rows, numeric_columns=frozenset({2, 3}))
+
+
 class EventsPanel(QWidget):
     # Events were added, removed or commented.
     changed = Signal()
@@ -103,19 +111,9 @@ class EventsPanel(QWidget):
             order[id(event)] = (event.segment.header_start, event.index)
             self.shown.append(event)
         self.shown.sort(key=lambda e: order[id(e)])
-        rows = [
-            (
-                e.kind.value,
-                e.channel_name,
-                e.moment,
-                str(e.line),
-                e.value,
-                e.details,
-                " ".join(e.comment.split()),
-            )
-            for e in self.shown
-        ]
-        self.table.show_table(TableData(_HEADERS, rows, numeric_columns=frozenset({2, 3})))
+        data = events_table(self.shown)
+        data.rows = [(*row[:-1], " ".join(row[-1].split())) for row in data.rows]
+        self.table.show_table(data)
         self._refresh_buttons()
 
     @property

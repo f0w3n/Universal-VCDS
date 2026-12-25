@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QFontMetrics, QKeyEvent, QPalette
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QFontMetrics, QKeyEvent, QPainter, QPalette
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QHBoxLayout,
@@ -39,6 +39,7 @@ _AXIS_WIDTH = 64
 _MAX_AXIS_WIDTH = 170
 _NUMERIC_HEIGHT = 130
 _STATE_HEIGHT = 65
+_PAPER_HEIGHT = 210
 _LABEL_LENGTH = 30
 _SYMBOLS = {EventKind.PEAK: "t1", EventKind.LOW: "t", EventKind.RISE: "d", EventKind.FALL: "d"}
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class Theme:
         base = palette.color(QPalette.ColorRole.Base)
         text = palette.color(QPalette.ColorRole.Text)
         return cls(base.name(), text.name(), _DARK if base.lightness() < 128 else _LIGHT)
+
+    @classmethod
+    def paper(cls) -> Theme:
+        return cls("#ffffff", "#000000", _LIGHT)
 
 
 class Panel(QWidget):
@@ -195,6 +200,28 @@ class Panel(QWidget):
         widest = max((metrics.horizontalAdvance(s) for s in self.states or ()), default=0)
         return min(max(widest + 20, _AXIS_WIDTH), _MAX_AXIS_WIDTH)
 
+    def prepare_for_paper(self, width: int) -> None:
+        """Give the plot its size on paper. The panel never appears on the screen."""
+        height = _PAPER_HEIGHT if self.states is None else self.minimumHeight() + 20
+        self.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        self.title.hide()
+        self.plot.setFixedSize(width, height)
+        self.show()
+        # Without this the axes would keep the places they had before the size was set.
+        self.layout().activate()
+        self.plot.plotItem.layout.activate()
+
+    def draw(self, painter: QPainter, target: QRectF) -> None:
+        """Draw the plot as lines and text, not as a picture."""
+        scene = self.plot.scene()
+        scene.prepareForPaint()
+        for item in scene.items():
+            item.setCacheMode(QGraphicsItem.CacheMode.NoCache)
+            if hasattr(item, "setExportMode"):
+                item.setExportMode(True, {"antialias": True, "painter": painter})
+        self.plot.render(painter, target, self.plot.viewport().rect())
+
     def show_cursor(self, x: float | None) -> None:
         self.cursor.setVisible(x is not None)
         if x is not None:
@@ -249,6 +276,7 @@ class PlotArea(QWidget):
         self.selection: Selection | None = None
         self.cursor_x: float | None = None
         self.panels: list[Panel] = []
+        self.notes: list[str] = []
         self._syncing = False
 
         self.range_button = QPushButton("Select range")
@@ -341,12 +369,41 @@ class PlotArea(QWidget):
             for panel in self.panels:
                 panel.box.setLimits(xMin=low, xMax=high)
             self._set_view(*(view or (low, high)))
-        notes = self._notes()
-        self.notice.setText("\n".join(notes))
-        self.notice.setVisible(bool(notes))
+        self.notes = self._notes()
+        self.notice.setText("\n".join(self.notes))
+        self.notice.setVisible(bool(self.notes))
         self._show_selection()
         self.set_cursor(self.cursor_x)
         self.changed.emit()
+
+    def report_panels(self, width: int = 1000) -> list[Panel]:
+        """The graphs as they are now, drawn again for white paper."""
+        if not self.panels:
+            return []
+        low, high = self.panels[0].box.viewRange()[0]
+        panels = self._make_panels(Theme.paper())
+        axis_width = max(p.wanted_axis_width() for p in panels)
+        for panel in panels:
+            panel.set_axis_width(axis_width)
+            # Every graph needs its own label, because they may be on different pages.
+            panel.plot.setLabel("bottom", html.escape(self._x_label()))
+            panel.prepare_for_paper(width)
+            panel.box.setXRange(low, high, padding=0)
+            if self.selection:
+                panel.region.setRegion(self.selection)
+                panel.region.show()
+        return panels
+
+    def report_notes(self) -> list[str]:
+        """What a reader who cannot see the window must know about the graphs."""
+        notes = list(self.notes)
+        if self.panels:
+            low, high = self.panels[0].box.viewRange()[0]
+            if not np.allclose((low, high), self._full_view(), rtol=0, atol=1e-6):
+                notes.append(f"The graphs show only {number(low)} to {number(high)}.")
+        if self.selection:
+            notes.append("The tables cover the shaded range.")
+        return notes
 
     # View
 

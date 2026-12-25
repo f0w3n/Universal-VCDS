@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -37,9 +38,11 @@ from app.analysis.graph_data import Series, Timeline, build_series, clock_of
 from app.core.models import ImportDocument
 from app.ui.channel_explorer import plain_label
 from app.ui.measurements import number, numeric_table, states_table
+from app.ui.log_information import information, scope
 from app.ui.number_box import NumberBox
+from app.ui.pdf_report import Report, calculations_table, save_report
 from app.ui.plot_area import Panel, PlotArea, Theme
-from app.ui.tables import TableView
+from app.ui.tables import TableData, TableView
 
 _ALIGNMENTS = {
     Alignment.NEAREST: "nearest sample",
@@ -61,7 +64,9 @@ class ComparisonView(PlotArea):
         self._alignment: Alignment | None = None
         self._separate = False
         self._groups: list[tuple[Series, Series, Series | None]] = []
-        self._methods: list[str] = []
+        self._failures: list[str] = []
+        # How each difference was calculated.
+        self.methods: list[str] = []
         self._rebuild()
 
     def show_pairs(
@@ -81,21 +86,21 @@ class ComparisonView(PlotArea):
         self._rebuild(keep_view=keep)
 
     def _make_series(self) -> list[Series]:
-        self._groups, self._methods = [], []
+        self._groups, self.methods, self._failures = [], [], []
         # Seconds of different kinds of clocks cannot share an axis.
         clock = clock_of(self._pairs[0].first[0]) if self._pairs else None
         self._drawn = [p for p in self._pairs if clock_of(p.first[0]) == clock]
         for index, pair in enumerate(self._drawn):
             one, two = paired_series(*self._recordings, pair, self._shift)
             result = None
+            label = one.name.removeprefix(one.prefix)
             if self._alignment and one.is_numeric and two.is_numeric:
                 try:
                     result = difference(one, two, self._shift, self._alignment, f"difference{index}")
                     made = result.channel.derivation
-                    text = " ".join([made.method, *made.notes])
+                    self.methods.append(" ".join([f"{label}:", made.method, *made.notes]))
                 except CalculationError as error:
-                    text = f"No difference: {error}"
-                self._methods.append(f"{one.name.removeprefix(one.prefix)}: {text}")
+                    self._failures.append(f"{label}: No difference: {error}")
             self._groups.append((one, two, result))
         return [s for group in self._groups for s in group if s is not None]
 
@@ -130,7 +135,7 @@ class ComparisonView(PlotArea):
             notes.append(f"{left_out} ticked channel(s) use another kind of clock.")
         if self._groups and not any(_overlap(one, two) for one, two, _ in self._groups):
             notes.append("The logs do not overlap in time. Move log 2 or choose Match starts.")
-        return notes + self._methods
+        return notes + self._failures + self.methods
 
 
 def _overlap(one: Series, two: Series) -> bool:
@@ -236,6 +241,16 @@ class PairList(QTreeWidget):
         ]
 
 
+    def table(self) -> TableData:
+        """The compared channels and why they belong together."""
+        rows = [
+            (item.text(0), item.text(1), box.currentText(), item.text(3))
+            for item, _, box, _ in self._rows
+            if item.checkState(0) is Qt.CheckState.Checked and box.currentIndex() > 0
+        ]
+        return TableData(("Log 1", "Unit", "Log 2", "Match"), rows)
+
+
 def _name(recording: Recording, stream, channel) -> str:
     return build_series(Timeline(recording.segment, None), stream, channel).name
 
@@ -252,6 +267,9 @@ class ComparisonWindow(QMainWindow):
         self.setWindowTitle(f"Compare {first.filename} and {second.filename}")
         self.resize(1300, 800)
         self._ticked = ticked
+        export_menu = self.menuBar().addMenu("&Export")
+        self.report_action = export_menu.addAction("&Report as PDF...", self.export_report)
+        self.report_action.setShortcut(QKeySequence.StandardKey.Print)
         self.first_box = _segments("Log 1", first)
         self.second_box = _segments("Log 2", second)
         if first.sha256 == second.sha256 and self.second_box.count() > 1:
@@ -340,6 +358,7 @@ class ComparisonWindow(QMainWindow):
     def _show_pairs(self) -> None:
         pairs = self.pairs.pairs()
         self.starts_button.setEnabled(bool(pairs))
+        self.report_action.setEnabled(bool(pairs))
         if pairs:
             unit = clock_of(pairs[0].first[0])[1]
             self.shift_box.setSuffix(f" {unit}")
@@ -357,11 +376,50 @@ class ComparisonWindow(QMainWindow):
 
     def _show_measurements(self) -> None:
         series, selection = self.view.series, self.view.selection
-        scope = f"{number(selection[0])} to {number(selection[1])}" if selection else "whole logs"
+        shown = scope(selection, "whole logs")
         self.statistics.show_table(numeric_table(series, selection))
         self.states.show_table(states_table(series, selection))
-        self.tabs.setTabText(0, f"Statistics ({scope})")
-        self.tabs.setTabText(1, f"States ({scope})")
+        self.tabs.setTabText(0, f"Statistics ({shown})")
+        self.tabs.setTabText(1, f"States ({shown})")
+
+
+    def export_report(self) -> None:
+        """Save the comparison as it is shown now."""
+        series, selection = self.view.series, self.view.selection
+        if not series:
+            return
+        first, second = self.recordings
+        shown = scope(selection, "whole logs")
+        report = Report(
+            "Comparison of two logs",
+            facts=[
+                (
+                    f"{name}, segment {r.segment.id}" if len(r.document.segments) > 1 else name,
+                    information(r.document),
+                )
+                for name, r in (("Log 1", first), ("Log 2", second))
+            ],
+            panels=self.view.report_panels(),
+            # The methods are in the table of calculated channels.
+            graph_notes=[n for n in self.view.report_notes() if n not in self.view.methods],
+            tables=[
+                (f"Statistics ({shown})", numeric_table(series, selection)),
+                (f"States ({shown})", states_table(series, selection)),
+                ("Compared channels", self.pairs.table()),
+                ("Calculated channels", calculations_table(series)),
+            ],
+        )
+        path = first.document.path
+        message = save_report(
+            self,
+            report,
+            f"{len(self.pairs.pairs())} compared channel(s), graphs as on the screen, "
+            f"tables for {shown}",
+            path.with_name(f"{path.stem}_comparison.pdf"),
+            [first.document.path, second.document.path],
+        )
+        if message:
+            self.statusBar().showMessage(message, 10_000)
 
 
 def comparable(document: ImportDocument) -> bool:

@@ -46,17 +46,28 @@ analysis = Analysis(
     datas=[
         (str(ROOT / "app" / "ui" / "icon.ico"), "app/ui"),
         (str(ROOT / "docs" / "user_guide.md"), "docs"),
+        # Collected by build.py. Shown under Help, because there is no folder beside the program.
+        (str(ROOT / "build" / "licenses"), "licenses"),
     ],
     excludes=["tkinter", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"],
 )
+# Everything is unpacked at every start, so large files that are never used only slow it down.
+# This one draws OpenGL without a graphics card, and the program does not use OpenGL.
+analysis.binaries = [b for b in analysis.binaries if not b[0].endswith("opengl32sw.dll")]
+# Normally one file that contains everything: a program that needs a folder beside it failed when
+# it was started inside the zip or copied alone. The folder version keeps Qt replaceable (LGPL).
+folder = "--folder" in sys.argv
+contents = [] if folder else [analysis.binaries, analysis.datas]
 program = EXE(
     PYZ(analysis.pure),
     analysis.scripts,
-    exclude_binaries=True,
+    *contents,
+    exclude_binaries=folder,
     name=NAME,
     icon=str(ROOT / "app" / "ui" / "icon.ico"),
     version=version,
     console=False,
     upx=False,
 )
-COLLECT(program, analysis.binaries, analysis.datas, name=NAME, upx=False)
+if folder:
+    COLLECT(program, analysis.binaries, analysis.datas, name=f"{NAME} folder version", upx=False)

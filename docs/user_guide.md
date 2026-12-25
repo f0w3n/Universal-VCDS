@@ -82,7 +82,22 @@ window. The open log is log 1.
 A difference is only meaningful where both logs were recorded in a similar situation. Two drives are
 rarely alike second by second, so compare similar parts with a range instead.
 
-The window compares recorded channels only, not calculated ones, and its results cannot be saved yet.
+The window compares recorded channels only, not calculated ones. Save the result with **Export > Report
+as PDF**.
+
+## Save a report as PDF
+
+Choose **Export > Report as PDF** (Ctrl+P) in the main window or in the comparison window. You can give
+the report a heading and write your own comments in it.
+
+- The report shows what the window shows: the ticked channels, the visible part of the graphs, the
+  selected range, statistics, states and events with their comments.
+- It also tells which log was used, how calculated channels were made and what the import noticed.
+- The graphs are drawn on white and stay sharp when enlarged.
+- A table shows at most 300 rows. If there are more, the report says so. Use CSV for all of them.
+
+The report has the file name of the log but not its folder. Notes in a report cannot be opened again, so
+the program still reminds you to save them as CSV.
 
 ## Save to CSV
 

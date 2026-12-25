@@ -3,13 +3,15 @@
 #
 #   powershell -ExecutionPolicy Bypass -File release\check.ps1
 param(
-    [string]$Program = "$PSScriptRoot\..\dist\Universal VCDS\Universal VCDS.exe",
+    [string]$Program = "$PSScriptRoot\..\dist\Universal VCDS.exe",
     [string]$Logs = "$PSScriptRoot\..\tests\fixtures"
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $Program = (Resolve-Path $Program).Path
 $folder = Split-Path $Program
+# The one-file program unpacks itself here at every start, and must clean up after itself.
+$unpacked = Join-Path ([IO.Path]::GetTempPath()) '_MEI'
 # These must stop at the preview: not measuring logs, or a decision is needed.
 $blocked = 'adaptation_record.csv', 'ambiguous_decimal.csv', 'ambiguous_delimiter.csv',
     'basic_settings_record.csv', 'blockmap-000-000-000-A.CSV'
@@ -27,11 +29,20 @@ function Start-Clean([string]$File) {
     [Diagnostics.Process]::Start($info)
 }
 
+# The started program and the copy of itself that it starts after unpacking.
+function Get-Own($Process) {
+    $Process.Id
+    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Process.Id)" |
+        Where-Object ExecutablePath -eq $Program | ForEach-Object ProcessId
+}
+
 function Find-Element($Process, [string]$Name, [string]$Type) {
     $root = [Windows.Automation.AutomationElement]::RootElement
-    $own = New-Object Windows.Automation.PropertyCondition(
-        [Windows.Automation.AutomationElement]::ProcessIdProperty, $Process.Id)
-    foreach ($window in $root.FindAll('Children', $own)) {
+    $windows = foreach ($id in Get-Own $Process) {
+        $root.FindAll('Children', (New-Object Windows.Automation.PropertyCondition(
+            [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$id)))
+    }
+    foreach ($window in $windows) {
         if ($Type -eq 'Window' -and $window.Current.Name -like $Name) { return $window }
         $named = New-Object Windows.Automation.PropertyCondition(
             [Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -65,15 +76,22 @@ foreach ($file in $files) {
             $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             $title = "$($file.Name) - Universal VCDS"
             $result = if (Wait-Element $process $title 'Window') { 'ok' } else { 'log did not open' }
-            $foreign = @($process.Modules | ForEach-Object FileName | Where-Object {
-                $_ -notlike "$folder\*" -and $_ -notlike "$env:SystemRoot\*" -and
+            $modules = Get-Own $process | ForEach-Object { (Get-Process -Id $_).Modules }
+            $foreign = @($modules | ForEach-Object FileName | Where-Object {
+                $_ -notlike "$folder\*" -and $_ -notlike "$unpacked*" -and $_ -notlike "$env:SystemRoot\*" -and
                 $_ -notlike '*\Windows Defender\*' })
             if ($foreign) { $result = "uses files outside the program: $($foreign -join ', ')" }
         }
         if ((Get-FileHash $file.FullName).Hash -ne $before) { $result = 'the log was changed' }
     }
     finally {
-        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        # Ending the copy lets the started program delete what it unpacked.
+        $own = @(Get-Own $process)
+        [array]::Reverse($own)
+        foreach ($id in $own) {
+            Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+            if ($id -ne $process.Id) { $process.WaitForExit(10000) | Out-Null }
+        }
     }
     if ($result -ne 'ok') { $failed++; "FAILED $($file.Name): $result" }
 }

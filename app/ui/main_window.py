@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import traceback
-from collections.abc import Iterable
 from pathlib import Path
 from types import TracebackType
 
@@ -19,8 +18,10 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QInputDialog,
     QLabel,
+    QListWidget,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -32,17 +33,17 @@ from PySide6.QtWidgets import (
 
 from app import __version__
 from app.analysis.events import Event, EventKind, marker_events
-from app.analysis.statistics import Selection
-from app.core.models import ImportDocument, RecordingSegment, Severity, TimeKind
+from app.core.models import ImportDocument
 from app.export.csv_export import ExportError, export_csv, export_events
-from app.report import delimiter_name
 from app.ui.calculation_dialog import CalculationDialog
 from app.ui.channel_explorer import ChannelChoice, ChannelExplorer, ChannelPanel, plain_label
 from app.ui.comparison_window import ComparisonWindow, comparable
-from app.ui.events_panel import EventsPanel, FindEventsDialog
+from app.ui.events_panel import EventsPanel, FindEventsDialog, events_table
 from app.ui.graph_view import GraphView
 from app.ui.import_preview import ImportOptions, ImportPreview
-from app.ui.measurements import number, numeric_table, states_table
+from app.ui.log_information import information, scope
+from app.ui.measurements import numeric_table, states_table
+from app.ui.pdf_report import Report, calculations_table, save_report
 from app.ui.tables import TableView, diagnostics_table
 
 _TITLE = "Universal VCDS"
@@ -50,6 +51,9 @@ _TITLE = "Universal VCDS"
 _VCDS_LOGS = Path("C:/Ross-Tech/VCDS/Logs")
 _ICON = Path(__file__).with_name("icon.ico")
 _GUIDE = Path(__file__).parents[2] / "docs" / "user_guide.md"
+_ROOT = _GUIDE.parents[1]
+# build.py puts the full set into the program. The source code has only the texts it needs to add.
+_LICENCES = _ROOT / ("licenses" if getattr(sys, "frozen", False) else "release/licenses")
 _showing_error = False
 
 
@@ -144,9 +148,13 @@ class MainWindow(QMainWindow):
         self.export_events_action = export_menu.addAction(
             "&Shown events as CSV...", self.export_events
         )
+        export_menu.addSeparator()
+        self.report_action = export_menu.addAction("&Report as PDF...", self.export_report)
+        self.report_action.setShortcut(QKeySequence.StandardKey.Print)
         help_menu = self.menuBar().addMenu("&Help")
         guide_action = help_menu.addAction("&User guide", self.show_guide)
         guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
+        help_menu.addAction("&Licences", self.show_licences)
         help_menu.addAction("&About", self.show_about)
 
     def _start_page(self) -> QWidget:
@@ -271,13 +279,42 @@ class MainWindow(QMainWindow):
             "Logs are only read, never changed or sent anywhere.</p>"
             "<p>An independent program, not made or endorsed by Ross-Tech.</p>"
             "<p>Built with Python, Qt for Python (LGPL), pyqtgraph and NumPy. "
-            "Their licences are in the program's licenses folder.</p>",
+            "See Help > Licences.</p>",
         )
+
+    def show_licences(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Licences")
+        dialog.resize(820, 600)
+        names = QListWidget()
+        names.setAccessibleName("Licences")
+        text = QPlainTextEdit()
+        text.setReadOnly(True)
+        files = [p for p in _LICENCES.rglob("*") if p.is_file()]
+        # The list of everything comes first, then short paths before long ones.
+        files.sort(key=lambda p: (p.name != "THIRD-PARTY.txt", len(p.parts), str(p).lower()))
+        names.currentRowChanged.connect(
+            lambda row: text.setPlainText(files[row].read_text(encoding="utf-8", errors="replace"))
+        )
+        names.addItems([p.relative_to(_LICENCES).as_posix() for p in files])
+        names.setCurrentRow(0)
+        views = QSplitter()
+        views.addWidget(names)
+        views.addWidget(text)
+        views.setSizes([240, 580])
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(views)
+        layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _refresh_actions(self) -> None:
         self.settings_action.setEnabled(self.document is not None)
         self.close_action.setEnabled(self.document is not None)
         self.export_action.setEnabled(bool(self.graph.series))
+        self.report_action.setEnabled(bool(self.graph.series))
         self.export_events_action.setEnabled(bool(self.events.shown))
         self.calculate_action.setEnabled(self.document is not None)
         self.compare_action.setEnabled(self.document is not None)
@@ -289,11 +326,11 @@ class MainWindow(QMainWindow):
 
     def _show_measurements(self) -> None:
         series, selection = self.graph.series, self.graph.selection
-        scope = _scope(selection)
+        shown = scope(selection)
         self.statistics.show_table(numeric_table(series, selection))
         self.states.show_table(states_table(series, selection))
-        self.tabs.setTabText(self.tabs.indexOf(self.statistics), f"Statistics ({scope})")
-        self.tabs.setTabText(self.tabs.indexOf(self.states), f"States ({scope})")
+        self.tabs.setTabText(self.tabs.indexOf(self.statistics), f"Statistics ({shown})")
+        self.tabs.setTabText(self.tabs.indexOf(self.states), f"States ({shown})")
         self._show_events()
 
     def _show_events(self) -> None:
@@ -422,7 +459,7 @@ class MainWindow(QMainWindow):
         if not self.document or not series:
             return
         name = self._ask_target(
-            f"Export {len(series)} channel(s), {_scope(selection)}",
+            f"Export {len(series)} channel(s), {scope(selection)}",
             "_range" if selection else "_export",
         )
         if not name:
@@ -434,65 +471,41 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"Saved {rows} rows to {name}", 10_000)
 
+    def export_report(self) -> None:
+        """Save what the graph and the tables show now."""
+        document, series = self.document, self.graph.series
+        if not document or not series:
+            return
+        shown = scope(self.graph.selection)
+        report = Report(
+            "Measurement report",
+            facts=[("Log", information(document))],
+            panels=self.graph.report_panels(),
+            graph_notes=self.graph.report_notes(),
+            tables=[
+                (f"Statistics ({shown})", numeric_table(series, self.graph.selection)),
+                (f"States ({shown})", states_table(series, self.graph.selection)),
+                ("Calculated channels", calculations_table(series)),
+                (self.events.title, events_table(self.events.shown)),
+                ("Import messages", diagnostics_table(document)),
+            ],
+        )
+        message = save_report(
+            self,
+            report,
+            f"{len(series)} ticked channel(s), graphs as on the screen, tables for {shown}, "
+            f"{len(self.events.shown)} event(s)",
+            document.path.with_name(document.path.stem + "_report.pdf"),
+            [document.path],
+        )
+        if message:
+            self.statusBar().showMessage(message, 10_000)
+
     def _show_information(self, document: ImportDocument) -> None:
         while self.information.rowCount():
             self.information.removeRow(0)
-        for name, value in _information(document):
+        for name, value in information(document):
             self.information.addRow(name, plain_label(value))
-
-
-def _scope(selection: Selection | None) -> str:
-    return f"{number(selection[0])} to {number(selection[1])}" if selection else "whole log"
-
-
-def _information(document: ImportDocument) -> list[tuple[str, str]]:
-    segments = document.segments
-    controllers = _unique(
-        " / ".join(filter(None, (s.context.part_number, s.context.component))) for s in segments
-    )
-    recorded = _unique(s.context.recorded_at or "" for s in segments)
-    durations = [d for s in segments if (d := _duration(s)) is not None]
-    problems = sum(1 for d in document.all_diagnostics if d.severity is not Severity.INFO)
-    facts = [
-        ("File:", document.filename),
-        ("Type:", document.file_class.value),
-        ("Controller:", "\n".join(controllers)),
-        ("Recorded:", "\n".join(recorded)),
-        ("Duration:", " + ".join(durations)),
-        ("Segments:", str(len(segments))),
-        ("Channels:", str(len(document.channels))),
-        ("Data rows:", str(sum(len(s.data_rows) for s in segments))),
-        (
-            "Read as:",
-            f"{document.encoding}, {delimiter_name(document.delimiter)} delimiter, "
-            f"decimal {document.decimal.value}",
-        ),
-        ("Warnings:", str(problems)),
-    ]
-    return [(name, value) for name, value in facts if value]
-
-
-def _unique(values: Iterable[str]) -> list[str]:
-    return list(dict.fromkeys(v for v in values if v))
-
-
-def _duration(segment: RecordingSegment) -> str | None:
-    """Span of the recorded times. Only for axes known to count seconds."""
-    numbers = [
-        n
-        for s in segment.streams
-        if s.time_axis and s.time_axis.kind is TimeKind.ELAPSED
-        for n in s.time_axis.numbers
-        if n is not None
-    ]
-    if not numbers:
-        return None
-    span = max(numbers) - min(numbers)
-    if span < 60:
-        return f"{span:.1f} s"
-    minutes, seconds = divmod(round(span), 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02d}:{seconds:02d}"
 
 
 def _show_unexpected_error(

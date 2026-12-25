@@ -2,19 +2,21 @@
 
 Offline analysis of VCDS measuring logs. The full specification is in [INFO/Plan.md](INFO/Plan.md).
 
-**Status:** version 1.0.0 is a Windows program with import, graphs, statistics and CSV export.
-Calculated channels, event search, notes and the comparison of two logs have been added since and are
-not in that package yet.
+**Status:** version 1.1.0 is a Windows program with import, graphs, statistics, calculated channels, event
+search, notes, comparison of two logs, and CSV and PDF export.
 
 ## Install
 
-Needs 64-bit Windows 10 or 11. Python is not needed.
+Needs 64-bit Windows 11, or Windows 10 version 1809 or later. Python is not needed.
 
-1. Extract the whole `Universal-VCDS-1.0.0-windows.zip`, for example to your Documents folder.
-2. Start `Universal VCDS.exe`. Keep it in the same folder as `_internal`.
+`Universal VCDS.exe` is the whole program. Copy it anywhere and start it. It takes a few seconds,
+because the program unpacks itself to the temporary folder, which it empties when it is closed.
 
-The program is not digitally signed, so Windows may warn about it the first time. To remove it,
-delete the folder.
+The program is not digitally signed, so Windows may warn about it the first time. **Smart App
+Control** in Windows 11 can block it completely. To remove the program, delete the file.
+
+If it does not start, write down the exact message and the Windows version (Windows + R, `winver`).
+"Failed to load Python DLL" can mean that Windows is too old.
 
 ## Use
 
@@ -58,8 +60,11 @@ Change `__version__` in `app/__init__.py`, then:
 powershell -ExecutionPolicy Bypass -File release\check.ps1
 ```
 
-The first builds the program and its zip into `dist`. The second opens every test log in the built
-program, without Python on the path. Test the zip on a computer without Python before sharing it.
+The first builds `dist\Universal VCDS.exe`. The second opens every test log in it, without Python on
+the path. Test the file on a computer without Python before sharing it.
+
+`release\build.py --folder` builds a version whose parts are separate files. Give it to anyone who wants
+to replace Qt with their own build, which the LGPL allows.
 
 | Path | Contents |
 |---|---|
