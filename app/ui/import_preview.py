@@ -55,7 +55,7 @@ class ImportPreview(QDialog):
         super().__init__(parent)
         self.path = path
         self.options = options
-        self.document: ImportDocument = _import(path, options)
+        self.document: ImportDocument = read_log(path, options)
 
         self.setWindowTitle(f"Import preview - {path.name}")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
@@ -128,7 +128,7 @@ class ImportPreview(QDialog):
         if options == self.options:
             return
         try:
-            self.document = _import(self.path, options)
+            self.document = read_log(self.path, options)
         except OSError as error:
             # The file vanished meanwhile: what is on screen can no longer be confirmed.
             self.verdict.setText(f"The file can no longer be read: {error}")
@@ -193,7 +193,7 @@ class ImportPreview(QDialog):
         self.columns.show_table(columns_table(segment))
 
 
-def _import(path: Path, options: ImportOptions) -> ImportDocument:
+def read_log(path: Path, options: ImportOptions) -> ImportDocument:
     QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
     try:
         return import_file(path, options.encoding, options.delimiter, options.decimal)

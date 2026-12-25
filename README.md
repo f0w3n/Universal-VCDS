@@ -2,8 +2,8 @@
 
 Offline analysis of VCDS measuring logs. The full specification is in [INFO/Plan.md](INFO/Plan.md).
 
-**Status:** version 1.1.0 is a Windows program with import, graphs, statistics, calculated channels, event
-search, notes, comparison of two logs, and CSV and PDF export.
+**Status:** version 1.2.0 is a Windows program with import, graphs, statistics, analysis profiles, calculated
+channels, event search, notes, comparison of up to eight logs, and CSV and PDF export.
 
 ## Install
 
@@ -31,7 +31,8 @@ no extra packages.
 python main.py "C:\Ross-Tech\VCDS\Logs\my_log.CSV"
 ```
 
-Add `--window` to open the file in the window. The log is only read, never changed. These options
+Give several files to get a report about each. Add `--window` to open them in the window. Logs are only
+read, never changed. These options
 override detection:
 
 | Option | Values |
@@ -40,7 +41,7 @@ override detection:
 | `--delimiter` | `comma`, `semicolon`, `tab` |
 | `--decimal` | `point`, `comma` |
 
-Exit codes: 0 imported, 1 not imported, 2 wrong arguments, 3 imported or read but a decision is needed.
+Exit codes, by the first file with a problem: 0 imported, 1 not imported, 2 wrong arguments, 3 imported or read but a decision is needed.
 
 ## Develop
 
@@ -73,6 +74,7 @@ to replace Qt with their own build, which the LGPL allows.
 | `app/core/validation.py` | time axis and channel checks |
 | `app/parsers/vcds/` | encoding, delimiter, headers, segments and values |
 | `app/analysis/` | graph data, statistics, calculated channels, events and comparison, independent of the window |
+| `app/profiles/` | optional shortcuts for vehicle systems; nothing but their dialog depends on them |
 | `app/export/` | CSV export |
 | `app/ui/` | main window, import preview, channel explorer, graphs, tables |
 | `app/report.py` | command-line report and wording shared with the window |
@@ -82,6 +84,7 @@ to replace Qt with their own build, which the LGPL allows.
 | `tools/anonymize_log.py` | cuts an anonymised test excerpt from a genuine log |
 
 See [docs/analysis_definitions.md](docs/analysis_definitions.md) for how values are calculated,
+[docs/profiles.md](docs/profiles.md) for how profiles find channels,
 [docs/supported_formats.md](docs/supported_formats.md),
 [docs/import_warnings.md](docs/import_warnings.md) and
 [tests/fixtures/README.md](tests/fixtures/README.md).

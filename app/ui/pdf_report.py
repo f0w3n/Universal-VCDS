@@ -63,6 +63,8 @@ h1 { font-size: 17pt; margin-bottom: 4px; }
 h2 { font-size: 11pt; margin-bottom: 4px; }
 p { margin-top: 2px; margin-bottom: 2px; }
 """
+# More logs than this side by side would be too narrow to read.
+_FACTS_BESIDE = 4
 _CAUTION = (
     "Recorded values are shown as they are in the log. A deviation is a reason to look closer, "
     "not proof of a fault."
@@ -163,7 +165,7 @@ def build_document(report: Report, area: QSizeF) -> QTextDocument:
     if report.comment.strip():
         parts.append(f"<p>{_text(report.comment.strip())}</p>")
     if report.facts:
-        columns = "".join(
+        columns = [
             f'<td style="padding-right: 40px;"><h2>{_text(name)}</h2><table>'
             + "".join(
                 f'<tr><td style="padding-right: 12px;">{_text(n)}</td><td>{_text(v)}</td></tr>'
@@ -171,8 +173,9 @@ def build_document(report: Report, area: QSizeF) -> QTextDocument:
             )
             + "</table></td>"
             for name, facts in report.facts
-        )
-        parts.append(f"<table><tr>{columns}</tr></table>")
+        ]
+        rows = (columns[i : i + _FACTS_BESIDE] for i in range(0, len(columns), _FACTS_BESIDE))
+        parts.append(f"<table>{''.join(f'<tr>{''.join(row)}</tr>' for row in rows)}</table>")
     parts.append(f"<p><i>{_text(_CAUTION)}</i></p>")
     cursor = QTextCursor(document)
     cursor.insertHtml("".join(parts))

@@ -117,7 +117,7 @@ def test_nothing_is_left_open_after_saving(window, qt, save):
 def test_comparison_report(qt, save):
     documents = [import_file(fixture_path(n))
                  for n in ("cluster_driving.CSV", "cluster_engine_start.CSV")]
-    comparison = ComparisonWindow(*documents)
+    comparison = ComparisonWindow(documents)
     comparison.starts_button.click()
     comparison.difference_box.setChecked(True)
     pdf, text = save(comparison)
@@ -126,6 +126,16 @@ def test_comparison_report(qt, save):
     assert "Same group and name" in text
     # The method is told once, in the table of calculated channels.
     assert text.count("Log 2 minus log 1.") == 1
+    comparison.close()
+
+
+def test_comparison_report_of_five_logs(qt, save):
+    names = ["cluster_driving.CSV", "cluster_engine_start.CSV", "cluster_time_gap.CSV"]
+    comparison = ComparisonWindow([import_file(fixture_path(n)) for n in (*names, *names[:2])])
+    comparison.starts_button.click()
+    _, text = save(comparison)
+    assert "Comparison of 5 logs" in text and all(n in text for n in names)
+    assert all(f"Log {n}: Vehicle Speed" in text for n in range(1, 6))
     comparison.close()
 
 

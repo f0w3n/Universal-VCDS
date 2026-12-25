@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import traceback
+from collections.abc import Sequence
 from pathlib import Path
 from types import TracebackType
 
@@ -11,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -37,13 +39,15 @@ from app.core.models import ImportDocument
 from app.export.csv_export import ExportError, export_csv, export_events
 from app.ui.calculation_dialog import CalculationDialog
 from app.ui.channel_explorer import ChannelChoice, ChannelExplorer, ChannelPanel, plain_label
-from app.ui.comparison_window import ComparisonWindow, comparable
+from app.ui.comparison_window import MAX_LOGS, ComparisonWindow, comparable
 from app.ui.events_panel import EventsPanel, FindEventsDialog, events_table
 from app.ui.graph_view import GraphView
 from app.ui.import_preview import ImportOptions, ImportPreview
+from app.ui.import_several import Accepted, ImportSeveral
 from app.ui.log_information import information, scope
 from app.ui.measurements import numeric_table, states_table
 from app.ui.pdf_report import Report, calculations_table, save_report
+from app.ui.profile_dialog import ProfileDialog
 from app.ui.tables import TableView, diagnostics_table
 
 _TITLE = "Universal VCDS"
@@ -62,6 +66,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.document: ImportDocument | None = None
         self._options = ImportOptions()
+        # Every open log. One of them is shown.
+        self._logs: list[Accepted] = []
         self._calculations = 0
         self._folder = _VCDS_LOGS if _VCDS_LOGS.is_dir() else Path.home()
         self.setWindowTitle(_TITLE)
@@ -71,6 +77,13 @@ class MainWindow(QMainWindow):
         self.information = QFormLayout()
         box = QGroupBox("Log information")
         box.setLayout(self.information)
+        self.log_box = QComboBox()
+        self.log_box.setAccessibleName("Shown log")
+        self.log_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.log_box.activated.connect(self._log_chosen)
+        self.log_box.hide()
         self.explorer = ChannelExplorer()
         self.panel = ChannelPanel()
         self.explorer.chosen.connect(self.panel.show_choice)
@@ -99,6 +112,7 @@ class MainWindow(QMainWindow):
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.addWidget(self.log_box)
         left_layout.addWidget(box)
         left_layout.addWidget(self.explorer, stretch=1)
         right = QSplitter(Qt.Orientation.Vertical)
@@ -120,14 +134,17 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
-        self.open_action = file_menu.addAction("&Open log...", self.choose_file)
+        self.open_action = file_menu.addAction("&Open logs...", self.choose_files)
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
         self.settings_action = file_menu.addAction("&Import settings...", self.change_settings)
-        self.close_action = file_menu.addAction("&Close log", self.close_log)
+        self.close_action = file_menu.addAction("&Close", self.close_log)
         self.close_action.setShortcut(QKeySequence("Ctrl+W"))
         file_menu.addSeparator()
         file_menu.addAction("E&xit", self.close)
         analysis_menu = self.menuBar().addMenu("&Analysis")
+        self.profile_action = analysis_menu.addAction("&Profiles...", self.use_profile)
+        self.profile_action.setShortcut(QKeySequence("Ctrl+R"))
+        analysis_menu.addSeparator()
         self.calculate_action = analysis_menu.addAction("&Calculate channel...", self.calculate)
         self.calculate_action.setShortcut(QKeySequence("Ctrl+K"))
         self.remove_action = analysis_menu.addAction(
@@ -140,7 +157,10 @@ class MainWindow(QMainWindow):
         self.note_action.setShortcut(QKeySequence("Ctrl+M"))
         analysis_menu.addSeparator()
         self.compare_action = analysis_menu.addAction(
-            "Compare with another &log...", self.choose_comparison
+            "Compare with other &logs...", self.choose_comparison
+        )
+        self.compare_open_action = analysis_menu.addAction(
+            "C&ompare open logs", self.compare_open_logs
         )
         export_menu = self.menuBar().addMenu("&Export")
         self.export_action = export_menu.addAction("&Ticked channels as CSV...", self.export)
@@ -159,9 +179,12 @@ class MainWindow(QMainWindow):
 
     def _start_page(self) -> QWidget:
         page = QWidget()
-        text = QLabel("Open a VCDS log to see its channels. The file is only read, never changed.")
-        button = QPushButton("Open log...")
-        button.clicked.connect(self.choose_file)
+        text = QLabel(
+            "Open a VCDS log to see its channels, or several to compare them. "
+            "Files are only read, never changed."
+        )
+        button = QPushButton("Open logs...")
+        button.clicked.connect(self.choose_files)
         layout = QVBoxLayout(page)
         layout.addStretch()
         layout.addWidget(text, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -169,29 +192,55 @@ class MainWindow(QMainWindow):
         layout.addStretch()
         return page
 
-    def choose_file(self) -> None:
-        if path := self._ask_log("Open log"):
-            self.open_path(path)
+    def choose_files(self) -> None:
+        if paths := self._ask_logs("Open logs (hold Ctrl to choose several)"):
+            self.open_paths(paths)
 
-    def _ask_log(self, title: str) -> Path | None:
-        name, _ = QFileDialog.getOpenFileName(
+    def _ask_logs(self, title: str) -> list[Path]:
+        names, _ = QFileDialog.getOpenFileNames(
             self, title, str(self._folder), "CSV logs (*.csv);;All files (*)"
         )
-        return Path(name) if name else None
+        return sorted((Path(n) for n in names), key=lambda p: p.name.casefold())
 
     def change_settings(self) -> None:
-        if self.document:
-            self.open_path(self.document.path, self._options)
-
-    def open_path(self, path: Path, options: ImportOptions = ImportOptions()) -> None:
-        """Preview a file and show it if the user accepts. A cancel keeps the current log."""
-        accepted = self._preview(path, options)
+        """Read the shown log again with other settings. Other open logs stay."""
+        if not self.document:
+            return
+        accepted = self._preview(self.document.path, self._options)
         if accepted and self._may_discard_comments():
-            self.show_document(*accepted)
+            index = self.log_box.currentIndex()
+            self._logs[index] = accepted
+            self._show_log(index)
+
+    def open_paths(self, paths: Sequence[Path], options: ImportOptions = ImportOptions()) -> None:
+        """Check the files and show them if the user accepts. A cancel keeps the current logs."""
+        accepted = self._check(paths, MAX_LOGS, options)
+        if not accepted or not self._may_discard_comments():
+            return
+        self._logs = accepted
+        self._show_log(0)
+        if len(accepted) > 1:
+            self.compare_open_logs()
+
+    def _check(
+        self,
+        paths: Sequence[Path],
+        limit: int,
+        options: ImportOptions = ImportOptions(),
+        first_number: int = 1,
+    ) -> list[Accepted]:
+        if len(paths) == 1:
+            accepted = self._preview(paths[0], options)
+            return [accepted] if accepted else []
+        dialog = ImportSeveral(paths, limit, options, first_number, self)
+        self._folder = paths[0].parent
+        accepted = dialog.accepted_logs if dialog.exec() else []
+        dialog.deleteLater()
+        return accepted
 
     def _preview(
         self, path: Path, options: ImportOptions = ImportOptions()
-    ) -> tuple[ImportDocument, ImportOptions] | None:
+    ) -> Accepted | None:
         try:
             preview = ImportPreview(path, options, self)
         except OSError as error:
@@ -203,32 +252,55 @@ class MainWindow(QMainWindow):
         return accepted
 
     def choose_comparison(self) -> None:
-        if self.document and (path := self._ask_log("Choose the log to compare with")):
-            self.compare_with(path)
+        if self.document and (
+            paths := self._ask_logs("Choose the logs to compare with (hold Ctrl to choose several)")
+        ):
+            self.compare_with(paths)
 
-    def compare_with(self, path: Path) -> None:
-        """Open a window that compares the current log, as log 1, with another file."""
-        accepted = self._preview(path)
-        if not accepted:
-            return
-        other = accepted[0]
-        for document in (self.document, other):
+    def compare_with(self, paths: Sequence[Path]) -> None:
+        """Open a window that compares the current log, as log 1, with other files."""
+        if accepted := self._check(paths, MAX_LOGS - 1, first_number=2):
+            self._compare([self.document, *(document for document, _ in accepted)])
+
+    def compare_open_logs(self) -> None:
+        """Compare the shown log, as log 1, with the other open ones."""
+        others = [document for document, _ in self._logs if document is not self.document]
+        self._compare([self.document, *others])
+
+    def _compare(self, documents: list[ImportDocument]) -> None:
+        for document in documents:
             if not comparable(document):
                 QMessageBox.information(
                     self, _TITLE, f"{document.filename} has no measurements to compare."
                 )
                 return
-        comparison = ComparisonWindow(
-            self.document, other, frozenset(self.graph.ticked_ids), self
-        )
+        comparison = ComparisonWindow(documents, frozenset(self.graph.ticked_ids), self)
         comparison.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         comparison.show()
+
+    def _show_log(self, index: int) -> None:
+        self.show_document(*self._logs[index])
+
+    def _log_chosen(self, index: int) -> None:
+        shown = next(i for i, (d, _) in enumerate(self._logs) if d is self.document)
+        if index == shown:
+            return
+        if self._may_discard_comments():
+            self._show_log(index)
+        else:
+            self.log_box.setCurrentIndex(shown)
 
     def show_document(
         self, document: ImportDocument, options: ImportOptions = ImportOptions()
     ) -> None:
         self.document = document
         self._options = options
+        if not any(d is document for d, _ in self._logs):
+            self._logs = [(document, options)]
+        self.log_box.clear()
+        self.log_box.addItems([d.filename for d, _ in self._logs])
+        self.log_box.setCurrentIndex([d is document for d, _ in self._logs].index(True))
+        self.log_box.setVisible(len(self._logs) > 1)
         self.setWindowTitle(f"{document.filename} - {_TITLE}")
         self._show_information(document)
         self.panel.clear()
@@ -248,6 +320,7 @@ class MainWindow(QMainWindow):
             return
         self.document = None
         self._options = ImportOptions()
+        self._logs = []
         self.setWindowTitle(_TITLE)
         self.explorer.clear()
         self.graph.clear()
@@ -317,7 +390,9 @@ class MainWindow(QMainWindow):
         self.report_action.setEnabled(bool(self.graph.series))
         self.export_events_action.setEnabled(bool(self.events.shown))
         self.calculate_action.setEnabled(self.document is not None)
+        self.profile_action.setEnabled(bool(self.document and self.document.channels))
         self.compare_action.setEnabled(self.document is not None)
+        self.compare_open_action.setEnabled(len(self._logs) > 1)
         self.find_action.setEnabled(self.document is not None)
         self.events.find_button.setEnabled(self.document is not None)
         self.note_action.setEnabled(bool(self.graph.panels))
@@ -353,15 +428,46 @@ class MainWindow(QMainWindow):
         dialog = CalculationDialog(
             self.explorer.channels(),
             self.explorer.current_channel,
-            f"calculated{self._calculations + 1}",
+            self._new_id(),
             self,
         )
         if dialog.exec() and dialog.channel:
-            self._calculations += 1
             source = dialog.source
             self.explorer.add_calculated(
                 ChannelChoice(source.segment, source.stream, dialog.channel)
             )
+        dialog.deleteLater()
+
+    def _new_id(self) -> str:
+        self._calculations += 1
+        return f"calculated{self._calculations}"
+
+    def use_profile(self) -> None:
+        """Show the channels of a profile's tool, and only them."""
+        if not self.document or not self.document.channels:
+            return
+        timeline = self.graph.timeline
+        dialog = ProfileDialog(
+            self.document, timeline.segment if timeline else None, self._new_id, self
+        )
+        if dialog.exec() and dialog.prepared:
+            segment = dialog.segment
+            shown = {p.channel.id for p in dialog.prepared.recorded}
+            before = {
+                c.channel.derivation: c.channel.id
+                for c in self.explorer.channels()
+                if c.segment is segment and c.channel.derivation
+            }
+            added = []
+            for place in dialog.prepared.calculated:
+                # The same calculation is not listed twice.
+                if place.channel.derivation in before:
+                    shown.add(before[place.channel.derivation])
+                else:
+                    added.append(ChannelChoice(segment, place.stream, place.channel))
+            self.explorer.show_only(shown, added)
+            self.views.setCurrentWidget(self.graph)
+            self.statusBar().showMessage(f"Showing: {dialog.title}", 10_000)
         dialog.deleteLater()
 
     def remove_calculated(self) -> None:
@@ -529,7 +635,7 @@ def _show_unexpected_error(
     _showing_error = False
 
 
-def run(path: Path | None = None, options: ImportOptions = ImportOptions()) -> int:
+def run(paths: Sequence[Path] = (), options: ImportOptions = ImportOptions()) -> int:
     application = QApplication.instance() or QApplication(sys.argv[:1])
     application.setApplicationName(_TITLE)
     application.setApplicationVersion(__version__)
@@ -537,6 +643,6 @@ def run(path: Path | None = None, options: ImportOptions = ImportOptions()) -> i
     sys.excepthook = _show_unexpected_error
     window = MainWindow()
     window.show()
-    if path:
-        window.open_path(path, options)
+    if paths:
+        window.open_paths(paths, options)
     return application.exec()

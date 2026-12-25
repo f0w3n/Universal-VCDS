@@ -96,6 +96,34 @@ class ChannelExplorer(QTreeWidget):
 
     def add_calculated(self, choice: ChannelChoice) -> None:
         """List a calculated channel apart from the recorded ones, and tick it."""
+        leaf = self._add_leaf(choice)
+        self.setCurrentItem(leaf)
+        leaf.setCheckState(0, Qt.CheckState.Checked)
+
+    def show_only(self, recorded: set[str], calculated: list[ChannelChoice]) -> None:
+        """Tick the channels with these ids, add and tick the calculated ones, untick the rest."""
+        for choice in calculated:
+            self._add_leaf(choice)
+        wanted = recorded | {c.channel.id for c in calculated}
+        first = None
+        self.blockSignals(True)
+        items = QTreeWidgetItemIterator(self)
+        while item := items.value():
+            choice = item.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(choice, ChannelChoice):
+                on = choice.channel.id in wanted
+                item.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                if on:
+                    first = first or item
+            items += 1
+        self.blockSignals(False)
+        # Starting from nothing makes the graph choose an axis that has these channels.
+        self.ticked.emit([])
+        self.ticked.emit(self.ticked_channels())
+        if first:
+            self.setCurrentItem(first)
+
+    def _add_leaf(self, choice: ChannelChoice) -> QTreeWidgetItem:
         branch = self._calculated.get(choice.segment.id)
         if branch is None:
             branch = QTreeWidgetItem(self._segments[choice.segment.id], ["Calculated"])
@@ -104,8 +132,7 @@ class ChannelExplorer(QTreeWidget):
         self.blockSignals(True)
         leaf = _channel_item(branch, choice)
         self.blockSignals(False)
-        self.setCurrentItem(leaf)
-        leaf.setCheckState(0, Qt.CheckState.Checked)
+        return leaf
 
     def remove_current(self) -> None:
         """Remove the current channel if it is a calculated one."""

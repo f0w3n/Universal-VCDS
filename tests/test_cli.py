@@ -27,3 +27,11 @@ def test_not_imported(capsys, tmp_path):
     assert main([str(fixture_path("adaptation_record.csv"))]) == EXIT_NOT_IMPORTED
     assert main([str(tmp_path / "missing.csv")]) == EXIT_NOT_IMPORTED
     assert "Cannot read the file" in capsys.readouterr().err
+
+
+def test_several_files_are_reported_in_order(capsys):
+    names = ["cluster_driving.CSV", "ambiguous_decimal.csv", "cluster_time_gap.CSV"]
+    assert main([str(fixture_path(n)) for n in names]) == EXIT_DECISION_NEEDED
+    output = capsys.readouterr().out
+    places = [output.index(f"File: {n}") for n in names]
+    assert places == sorted(places)

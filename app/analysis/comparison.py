@@ -1,6 +1,6 @@
-"""Comparing the same channels of two recordings.
+"""Comparing the same channels of several recordings.
 
-Log 1 decides the time axis. Log 2 can be shifted along it, but neither log changes.
+Log 1 decides the time axis. The others can be shifted along it, but no log changes.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class Recording:
 
 @dataclass(frozen=True, eq=False)
 class Candidate:
-    """A channel of log 2 that may be the same measurement as one of log 1."""
+    """A channel of another log that may be the same measurement as one of log 1."""
 
     stream: MeasurementStream
     channel: Channel
@@ -60,15 +60,16 @@ class Candidate:
 
 
 @dataclass(frozen=True, eq=False)
-class Pair:
-    first: tuple[MeasurementStream, Channel]
-    second: tuple[MeasurementStream, Channel]
+class Match:
+    """The same measurement in each log. The first is from log 1, and None means no channel."""
+
+    places: tuple[tuple[MeasurementStream, Channel] | None, ...]
 
 
 def candidates(
     first: Recording, stream: MeasurementStream, channel: Channel, second: Recording
 ) -> list[Candidate]:
-    """Channels of log 2 with the same unit and a clock like that of `stream`, best first.
+    """Channels of `second` with the same unit and a clock like that of `stream`, best first.
 
     A name alone is never a certain match: another controller or group may use the same
     name for something else.
@@ -132,44 +133,48 @@ def _place(channel: Channel) -> str:
     return "group and field" if channel.field_id else "group"
 
 
-def paired_series(
-    first: Recording, second: Recording, pair: Pair, shift: float
-) -> tuple[Series, Series]:
-    """Both channels on log 1's time axis, log 2 moved by `shift`.
+def aligned_series(
+    recordings: Sequence[Recording], match: Match, shifts: Sequence[float]
+) -> list[Series | None]:
+    """The channel of each log on log 1's time axis, each log moved by its shift.
 
     Each keeps its own clock, which is what readings and statistics show.
     """
     result = []
-    for recording, (stream, channel), move, prefix in (
-        (first, pair.first, 0.0, "Log 1: "),
-        (second, pair.second, shift, "Log 2: "),
+    for number, (recording, place, shift) in enumerate(
+        zip(recordings, match.places, shifts, strict=True), start=1
     ):
+        if place is None:
+            result.append(None)
+            continue
+        stream, channel = place
         series = build_series(Timeline(recording.segment, clock_of(stream)), stream, channel)
-        result.append(replace(series, x=series.x + move, prefix=prefix))
-    return result[0], result[1]
+        result.append(replace(series, x=series.x + shift, prefix=f"Log {number}: "))
+    return result
 
 
 def difference(
-    one: Series, two: Series, shift: float, alignment: Alignment, channel_id: str
+    one: Series, other: Series, shift: float, alignment: Alignment, channel_id: str
 ) -> Series:
-    """Log 2 minus log 1 at the samples of log 1."""
-    notes = check_kinds(one, two)
+    """Another log minus log 1 at the samples of log 1."""
+    log = other.prefix.removesuffix(": ")
+    notes = check_kinds(one, other)
     if one.channel.original_unit is None:
         notes.append("The channels have no units, so check that they measure the same thing.")
-    values, how = match_samples(one, two, alignment, shift, ("log 1", "Log 2"))
+    values, how = match_samples(one, other, alignment, shift, ("log 1", log))
     if not np.isfinite(values).any():
-        raise CalculationError("The logs do not overlap in time. Shift log 2 to compare them.")
+        raise CalculationError(f"Log 1 and {log.lower()} do not overlap in time. Move {log.lower()}.")
     label = replace(one, prefix="").name
     derivation = Derivation(
-        "Difference: log 2 - log 1",
-        (one.name, two.name),
-        f"Log 2 minus log 1. {how}",
+        f"Difference: {log.lower()} - log 1",
+        (one.name, other.name),
+        f"{log} minus log 1. {how}",
         tuple(notes),
     )
     channel = calculated_channel(
         one,
         channel_id,
-        f"Log 2 - log 1: {label}",
+        f"{log} - log 1: {label}",
         one.channel.original_unit,
         values - one.numbers,
         derivation,
@@ -177,15 +182,13 @@ def difference(
     return build_series(one.timeline, one.stream, channel)
 
 
-def matching_starts(pairs: Sequence[Pair]) -> float:
-    """The shift that puts the first samples of the compared channels at the same place."""
+def matching_start(matches: Sequence[Match], log: int) -> float:
+    """The shift that puts the first samples of a log (1 is log 2) where those of log 1 are."""
+    both = [m for m in matches if m.places[log]]
+    if not both:
+        return 0.0
     starts = [
-        min(
-            t
-            for pair in pairs
-            for t in (pair.first if log == 0 else pair.second)[0].time_axis.numbers
-            if t is not None
-        )
-        for log in (0, 1)
+        min(t for m in both for t in m.places[i][0].time_axis.numbers if t is not None)
+        for i in (0, log)
     ]
     return round(starts[0] - starts[1], 2)

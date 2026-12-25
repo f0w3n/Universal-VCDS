@@ -5,15 +5,29 @@ your logs: the original file is never changed.
 
 It is an independent program, not made or endorsed by Ross-Tech.
 
-## Open a log
+## Open one log
 
-1. Choose **File > Open log**, or drag a log onto the program's icon.
+1. Choose **File > Open logs**, or drag a log onto the program's icon.
 2. The preview shows how each column was read. Look at the **Messages** tab if there are warnings.
 3. If the program could not decide a setting, such as the decimal separator, choose it at the top.
    **Import** stays disabled until then.
 4. Choose **Import**.
 
 **File > Import settings** opens the preview again later.
+
+## Open several logs into one graph
+
+1. Choose **File > Open logs** and pick up to eight files: hold Ctrl and click each, or hold Shift to pick
+   a whole row. You can also drag several files onto the program's icon.
+2. A list shows whether each file can be opened. Double-click a file to see its preview or to choose a
+   missing setting. Untick the files you do not want.
+3. The other logs are compared with log 1. To change which one it is, select a file and choose **Move up**.
+4. Choose **Open**. The logs open in a comparison window, in the same graph and each in its own colour.
+   See **Compare logs** below.
+
+The main window shows one log at a time. Choose which one from the list above **Log information**.
+Changing the log removes its calculated channels and notes; the program asks first if you have written
+notes. **Analysis > Compare open logs** opens the comparison again, with the shown log as log 1.
 
 ## Draw channels
 
@@ -41,6 +55,21 @@ end. Choose **Select range** again to return to the whole log.
 There are two averages. *Mean (samples)* counts every sample equally. *Mean (time)* takes into
 account how long each value lasted, which matters when samples were taken at uneven intervals.
 
+## Use a profile
+
+**Analysis > Profiles** (Ctrl+R) has ready-made views for the engine, transmission, ABS / ESP, electrical
+system, climate control, exhaust and instrument cluster. For example, one draws the actual and specified
+boost with their difference.
+
+1. Choose a tool from the list. *Ready* means that its channels were found in the log. *Choose yourself*
+   means that the program did not recognise them all, and *Not in this log* that nothing fits.
+2. Check the channels on the right. The text below each tells why it was suggested. Change it if it is
+   wrong.
+3. Choose **Show**. The graph then shows only the channels of the tool.
+
+VCDS uses many names for the same measurement, so a channel may exist even if it is not recognised. Only
+the instrument cluster has been tried with real logs. Check the suggestions carefully with others.
+
 ## Calculate a new channel
 
 Choose **Analysis > Calculate channel** (Ctrl+K) for the difference or ratio of two channels, a rate of
@@ -66,20 +95,22 @@ Notes and comments are not stored in the log. Save them with **Export > Shown ev
 program reminds you if you close a log with unsaved comments. A saved file cannot be opened again in the
 program.
 
-## Compare two logs
+## Compare logs
 
-Open the first log and choose **Analysis > Compare with another log**. The comparison opens in its own
-window. The open log is log 1.
+Open several logs at once, or open one and choose **Analysis > Compare with other logs**. Up to eight logs
+can be compared. The comparison opens in its own window.
 
-- Channels that are certainly the same are paired for you. For the others, choose the log 2 channel
-  yourself. The **Match** column tells why.
-- Tick the channels to compare. Each gets its own graph, with log 1 and log 2 in different colours.
-- **Move log 2 by** shifts log 2 in time, for example to put the same event at the same place.
-  **Match starts** puts the beginnings together.
-- **Difference** draws log 2 minus log 1.
-- **Select range** limits the statistics of both logs to the same part of the graph.
+- Each channel you tick gets its own graph, where every log has its own colour. The colour of a log is the
+  same in all graphs.
+- Channels that are certainly the same are matched for you. For the others, choose the channel of each log
+  yourself. The **Match** column tells why. A log can also be left out of a channel with **Choose...**.
+- **Match starts** puts the beginnings of all logs at the same place. To move one log, choose it after
+  **Move** and give the time, for example to put the same event at the same place.
+- **Difference from log 1** draws each of the other logs minus log 1.
+- **Separate graphs** draws each log in its own graph with the same scale.
+- **Select range** limits the statistics of all logs to the same part of the graph.
 
-A difference is only meaningful where both logs were recorded in a similar situation. Two drives are
+A difference is only meaningful where the logs were recorded in a similar situation. Two drives are
 rarely alike second by second, so compare similar parts with a range instead.
 
 The window compares recorded channels only, not calculated ones. Save the result with **Export > Report

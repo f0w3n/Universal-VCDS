@@ -24,8 +24,8 @@ def main(arguments: list[str] | None = None) -> int:
         "Without a file the program opens its window.",
     )
     parser.add_argument("--version", action="version", version=f"Universal VCDS {__version__}")
-    parser.add_argument("file", nargs="?", help="CSV file to print a report about")
-    parser.add_argument("--window", action="store_true", help="open the file in the window instead")
+    parser.add_argument("files", nargs="*", metavar="file", help="CSV files to print a report about")
+    parser.add_argument("--window", action="store_true", help="open the files in the window instead")
     parser.add_argument("--encoding", help="override the detected encoding, e.g. cp1250")
     parser.add_argument("--delimiter", choices=DELIMITERS, help="override the field delimiter")
     parser.add_argument(
@@ -36,19 +36,29 @@ def main(arguments: list[str] | None = None) -> int:
     decimal = DecimalConvention(options.decimal) if options.decimal else None
     # The packaged program has no console, so a log dropped on its icon opens in the window.
     packaged = getattr(sys, "frozen", False)
-    if options.window or options.file is None or packaged:
+    if options.window or not options.files or packaged:
         # Imported here so that reports work without Qt installed.
         from app.ui.import_preview import ImportOptions
         from app.ui.main_window import run
 
         settings = ImportOptions(options.encoding, delimiter, decimal)
-        return run(Path(options.file) if options.file else None, settings)
+        return run([Path(f) for f in options.files], settings)
 
     # A console that cannot show a character must not stop the report.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
+    # With several files the first problem decides the exit code.
+    codes = [
+        _report(name, options.encoding, delimiter, decimal) for name in options.files
+    ]
+    return next((c for c in codes if c != EXIT_OK), EXIT_OK)
+
+
+def _report(
+    name: str, encoding: str | None, delimiter: str | None, decimal: DecimalConvention | None
+) -> int:
     try:
-        document = import_file(options.file, options.encoding, delimiter, decimal)
+        document = import_file(name, encoding, delimiter, decimal)
     except OSError as error:
         print(f"Cannot read the file: {error}", file=sys.stderr)
         return EXIT_NOT_IMPORTED

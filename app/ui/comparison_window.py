@@ -1,8 +1,9 @@
-"""Window that compares the channels of two recordings."""
+"""Window that compares the channels of several recordings."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
@@ -27,15 +28,15 @@ from PySide6.QtWidgets import (
 from app.analysis.calculations import Alignment, CalculationError
 from app.analysis.comparison import (
     Candidate,
-    Pair,
+    Match,
     Recording,
+    aligned_series,
     candidates,
     difference,
-    matching_starts,
-    paired_series,
+    matching_start,
 )
 from app.analysis.graph_data import Series, Timeline, build_series, clock_of
-from app.core.models import ImportDocument
+from app.core.models import Channel, ImportDocument, MeasurementStream
 from app.ui.channel_explorer import plain_label
 from app.ui.measurements import number, numeric_table, states_table
 from app.ui.log_information import information, scope
@@ -43,6 +44,9 @@ from app.ui.number_box import NumberBox
 from app.ui.pdf_report import Report, calculations_table, save_report
 from app.ui.plot_area import Panel, PlotArea, Theme
 from app.ui.tables import TableData, TableView
+
+# One for each colour that can be told apart in a graph.
+MAX_LOGS = 8
 
 _ALIGNMENTS = {
     Alignment.NEAREST: "nearest sample",
@@ -57,84 +61,121 @@ class ComparisonView(PlotArea):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Comparison graph", parent)
-        self._recordings: tuple[Recording, Recording] | None = None
-        self._pairs: list[Pair] = []
-        self._drawn: list[Pair] = []
-        self._shift = 0.0
+        self._recordings: tuple[Recording, ...] = ()
+        self._matches: list[Match] = []
+        self._drawn: list[Match] = []
+        self._shifts: tuple[float, ...] = ()
         self._alignment: Alignment | None = None
         self._separate = False
-        self._groups: list[tuple[Series, Series, Series | None]] = []
+        # For each match: one item per log, and the differences from log 1 by log.
+        self._groups: list[tuple[list[Series | None], dict[int, Series]]] = []
         self._failures: list[str] = []
         # How each difference was calculated.
         self.methods: list[str] = []
         self._rebuild()
 
-    def show_pairs(
+    def show_matches(
         self,
-        recordings: tuple[Recording, Recording],
-        pairs: list[Pair],
-        shift: float,
+        recordings: tuple[Recording, ...],
+        matches: list[Match],
+        shifts: tuple[float, ...],
         alignment: Alignment | None,
         separate: bool,
     ) -> None:
         """Without an `alignment` no difference is calculated."""
-        if recordings != self._recordings:
-            self.selection = self.cursor_x = None
         keep = recordings == self._recordings
-        self._recordings, self._pairs, self._shift = recordings, pairs, shift
+        if not keep:
+            self.selection = self.cursor_x = None
+        self._recordings, self._matches, self._shifts = recordings, matches, shifts
         self._alignment, self._separate = alignment, separate
         self._rebuild(keep_view=keep)
 
     def _make_series(self) -> list[Series]:
         self._groups, self.methods, self._failures = [], [], []
         # Seconds of different kinds of clocks cannot share an axis.
-        clock = clock_of(self._pairs[0].first[0]) if self._pairs else None
-        self._drawn = [p for p in self._pairs if clock_of(p.first[0]) == clock]
-        for index, pair in enumerate(self._drawn):
-            one, two = paired_series(*self._recordings, pair, self._shift)
-            result = None
-            label = one.name.removeprefix(one.prefix)
-            if self._alignment and one.is_numeric and two.is_numeric:
-                try:
-                    result = difference(one, two, self._shift, self._alignment, f"difference{index}")
-                    made = result.channel.derivation
-                    self.methods.append(" ".join([f"{label}:", made.method, *made.notes]))
-                except CalculationError as error:
-                    self._failures.append(f"{label}: No difference: {error}")
-            self._groups.append((one, two, result))
-        return [s for group in self._groups for s in group if s is not None]
+        clock = clock_of(self._matches[0].places[0][0]) if self._matches else None
+        self._drawn = [m for m in self._matches if clock_of(m.places[0][0]) == clock]
+        for index, match in enumerate(self._drawn):
+            logs = aligned_series(self._recordings, match, self._shifts)
+            self._groups.append((logs, self._differences(index, logs)))
+        return [
+            s
+            for logs, differences in self._groups
+            for s in (*logs, *differences.values())
+            if s is not None
+        ]
+
+    def _differences(self, index: int, logs: list[Series | None]) -> dict[int, Series]:
+        one, found = logs[0], {}
+        if not self._alignment or not one.is_numeric:
+            return found
+        label = one.name.removeprefix(one.prefix)
+        for log, other in enumerate(logs[1:], start=1):
+            if other is None or not other.is_numeric:
+                continue
+            key = f"difference{index}_{log}"
+            try:
+                result = difference(one, other, self._shifts[log], self._alignment, key)
+                made = result.channel.derivation
+                self.methods.append(" ".join([f"{label}:", made.method, *made.notes]))
+                found[log] = result
+            except CalculationError as error:
+                self._failures.append(f"{label}: No difference: {error}")
+        return found
 
     def _make_panels(self, theme: Theme) -> list[Panel]:
         panels = []
-        for one, two, result in self._groups:
-            # Colours follow the log, so that log 1 looks the same in every panel.
-            members = [(s, c) for s, c in zip((one, two), theme.colours) if s.drawing]
-            if one.is_numeric and two.is_numeric and not self._separate:
-                panels.append(Panel(members, theme))
-            else:
-                own = [Panel([member], theme) for member in members]
-                if one.is_numeric and two.is_numeric:
-                    values = np.concatenate([one.numbers, two.numbers])
-                    for panel in own:
+        for logs, differences in self._groups:
+            # Colours follow the log, so that a log looks the same in every panel.
+            members = [(s, c) for s, c in zip(logs, theme.colours) if s is not None and s.drawing]
+            numeric = [m for m in members if m[0].is_numeric]
+            if numeric and not self._separate:
+                panels.append(Panel(numeric, theme))
+                members = [m for m in members if not m[0].is_numeric]
+            own = [(m, Panel([m], theme)) for m in members]
+            if numeric and self._separate:
+                values = np.concatenate([s.numbers for s, _ in numeric])
+                for (series, _), panel in own:
+                    if series.is_numeric:
                         panel.fix_y(float(np.nanmin(values)), float(np.nanmax(values)))
-                panels += own
-            if result is not None:
-                panels.append(Panel([(result, theme.colours[2])], theme))
+            panels += [panel for _, panel in own]
+            if differences:
+                panels.append(Panel([(s, theme.colours[i]) for i, s in differences.items()], theme))
         return panels
 
     def _x_label(self) -> str:
-        timeline = self._groups[0][0].timeline
+        timeline = self._groups[0][0][0].timeline
         label = f"{timeline.label} of log 1"
-        if self._shift:
-            label += f", log 2 moved by {number(self._shift)} {timeline.clock[1]}"
+        if moved := self._moved():
+            label += f", {moved[0]}" if len(moved) == 1 else ", other logs moved"
         return label
+
+    def _moved(self) -> list[str]:
+        unit = self._groups[0][0][0].timeline.clock[1]
+        return [
+            f"log {log} moved by {number(shift)} {unit}"
+            for log, shift in enumerate(self._shifts, start=1)
+            if shift
+        ]
 
     def _notes(self) -> list[str]:
         notes = super()._notes()
-        if left_out := len(self._pairs) - len(self._drawn):
+        if left_out := len(self._matches) - len(self._drawn):
             notes.append(f"{left_out} ticked channel(s) use another kind of clock.")
-        if self._groups and not any(_overlap(one, two) for one, two, _ in self._groups):
-            notes.append("The logs do not overlap in time. Move log 2 or choose Match starts.")
+        if self._groups:
+            if len(moved := self._moved()) > 1:
+                text = ", ".join(moved)
+                notes.append(f"{text[0].upper()}{text[1:]}.")
+            apart = []
+            for log in range(1, len(self._recordings)):
+                both = [(g[0], g[log]) for g, _ in self._groups if g[log] is not None]
+                if both and not any(_overlap(one, other) for one, other in both):
+                    apart.append(f"log {log + 1}")
+            if apart:
+                notes.append(
+                    f"Log 1 and {', '.join(apart)} do not overlap in time. "
+                    "Move the logs or choose Match starts."
+                )
         return notes + self._failures + self.methods
 
 
@@ -152,8 +193,30 @@ class _ChoiceBox(QComboBox):
         event.ignore()
 
 
-class PairList(QTreeWidget):
-    """The channels of log 1, and what each is compared with in log 2."""
+@dataclass(frozen=True, eq=False)
+class _Row:
+    """A channel of log 1. The lists have one item for each of the other logs."""
+
+    item: QTreeWidgetItem
+    first: tuple[MeasurementStream, Channel]
+    boxes: list[QComboBox]
+    found: list[list[Candidate]]
+
+    def chosen(self, position: int) -> Candidate | None:
+        index = self.boxes[position].currentIndex()
+        return self.found[position][index - 1] if index > 0 else None
+
+    @property
+    def is_used(self) -> bool:
+        return any(box.currentIndex() > 0 for box in self.boxes)
+
+    @property
+    def is_ticked(self) -> bool:
+        return self.is_used and self.item.checkState(0) is Qt.CheckState.Checked
+
+
+class MatchList(QTreeWidget):
+    """The channels of log 1, and what each is compared with in the other logs."""
 
     changed = Signal()
 
@@ -161,94 +224,119 @@ class PairList(QTreeWidget):
         super().__init__()
         self.setAccessibleName("Compared channels")
         self.setRootIsDecorated(False)
-        self.setHeaderLabels(["Log 1", "Unit", "Log 2", "Match"])
         self.itemChanged.connect(lambda _item, column: column == 0 and self.changed.emit())
-        self._rows: list[tuple[QTreeWidgetItem, tuple, QComboBox, list[Candidate]]] = []
+        self._rows: list[_Row] = []
 
     def show_recordings(
-        self, first: Recording, second: Recording, wanted: frozenset[str] = frozenset()
+        self, recordings: Sequence[Recording], wanted: frozenset[str] = frozenset()
     ) -> None:
         """Tick the `wanted` channels of log 1 that have a certain match."""
+        first, *others = recordings
         self.blockSignals(True)
         self.clear()
         self._rows = []
+        names = [f"Log {n}" for n in range(1, len(recordings) + 1)]
+        self.setHeaderLabels([names[0], "Unit", *names[1:], "Match"])
         for stream, channel in first.channels():
-            found = candidates(first, stream, channel, second)
             item = QTreeWidgetItem(
                 self, [_name(first, stream, channel), channel.original_unit or ""]
             )
             item.setToolTip(0, item.text(0))
-            box = _ChoiceBox()
-            box.setAccessibleName(f"Log 2 channel for {item.text(0)}")
-            box.setSizeAdjustPolicy(
-                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-            )
-            box.setMinimumContentsLength(14)
-            box.addItem("Choose..." if found else "None fits")
-            for candidate in found:
-                box.addItem(_name(second, candidate.stream, candidate.channel))
-            box.setEnabled(bool(found))
-            self.setItemWidget(item, 2, box)
-            self._rows.append((item, (stream, channel), box, found))
-            certain = bool(found) and found[0].certain
-            if certain:
-                box.setCurrentIndex(1)
-            tick = certain and channel.id in wanted
+            row = _Row(item, (stream, channel), [], [])
+            for position, other in enumerate(others):
+                found = candidates(first, stream, channel, other)
+                box = _ChoiceBox()
+                box.setAccessibleName(f"{names[position + 1]} channel for {item.text(0)}")
+                box.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+                )
+                box.setMinimumContentsLength(14)
+                box.addItem("Choose..." if found else "None fits")
+                for candidate in found:
+                    box.addItem(_name(other, candidate.stream, candidate.channel))
+                box.setEnabled(bool(found))
+                if found and found[0].certain:
+                    box.setCurrentIndex(1)
+                box.activated.connect(lambda index, row=row: self._chosen(row, index > 0))
+                self.setItemWidget(item, position + 2, box)
+                row.boxes.append(box)
+                row.found.append(found)
+            self._rows.append(row)
+            tick = row.is_used and channel.id in wanted
             item.setCheckState(0, Qt.CheckState.Checked if tick else Qt.CheckState.Unchecked)
-            self._show_match(len(self._rows) - 1)
-            box.activated.connect(lambda _index, row=len(self._rows) - 1: self._chosen(row))
-        if not self.pairs():
-            certain = [i for i, _, _, found in self._rows if found and found[0].certain]
-            if certain:
-                certain[0].setCheckState(0, Qt.CheckState.Checked)
-        for column, width in enumerate((160, 50, 160)):
+            self._show_match(row)
+        if not self.matches():
+            # Start with the first channel that is in as many logs as possible.
+            best = max(self._rows, key=lambda r: sum(b.currentIndex() > 0 for b in r.boxes))
+            if best.is_used:
+                best.item.setCheckState(0, Qt.CheckState.Checked)
+        for column, width in enumerate((160, 50, *[160] * len(others))):
             self.setColumnWidth(column, width)
         self.blockSignals(False)
         self.changed.emit()
 
-    def _chosen(self, row: int) -> None:
-        """Choosing a channel confirms the pair, so it is compared at once."""
-        item, _, box, _ = self._rows[row]
+    def _chosen(self, row: _Row, added: bool) -> None:
+        """Choosing a channel confirms the match, so it is compared at once."""
         self.blockSignals(True)
+        on = added or row.is_ticked
         self._show_match(row)
-        on = box.currentIndex() > 0
-        item.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        row.item.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
         self.blockSignals(False)
         self.changed.emit()
 
-    def _show_match(self, row: int) -> None:
-        item, _, box, found = self._rows[row]
-        index = box.currentIndex()
-        if index > 0:
-            candidate = found[index - 1]
-            text = candidate.reason or "Only the unit is the same"
-            if not candidate.certain:
-                text = f"Chosen by you. {text}"
-        elif found and found[0].reason:
-            text = f"Please choose. {found[0].reason}"
+    def _show_match(self, row: _Row) -> None:
+        logs: dict[str, list[str]] = {}
+        for position, found in enumerate(row.found):
+            if candidate := row.chosen(position):
+                text = candidate.reason or "Only the unit is the same"
+                if not candidate.certain:
+                    text = f"Chosen by you. {text}"
+            elif found and found[0].reason:
+                text = f"Please choose. {found[0].reason}"
+            else:
+                text = "Please choose" if found else "No channel with the same unit and clock"
+            logs.setdefault(text, []).append(f"Log {position + 2}")
+        if len(logs) == 1:
+            [text] = logs
         else:
-            text = "Please choose" if found else "No channel with the same unit and clock"
-        item.setText(3, text)
-        item.setToolTip(3, text)
+            text = "; ".join(f"{', '.join(names)}: {reason}" for reason, names in logs.items())
+        item = row.item
+        column = len(row.boxes) + 2
+        item.setText(column, text)
+        item.setToolTip(column, text)
         flags = item.flags() | Qt.ItemFlag.ItemIsUserCheckable
-        item.setFlags(flags if index > 0 else flags & ~Qt.ItemFlag.ItemIsUserCheckable)
+        item.setFlags(flags if row.is_used else flags & ~Qt.ItemFlag.ItemIsUserCheckable)
 
-    def pairs(self) -> list[Pair]:
+    def matches(self) -> list[Match]:
         return [
-            Pair(first, (found[i - 1].stream, found[i - 1].channel))
-            for item, first, box, found in self._rows
-            if item.checkState(0) is Qt.CheckState.Checked and (i := box.currentIndex()) > 0
+            Match(
+                (
+                    row.first,
+                    *(
+                        (c.stream, c.channel) if (c := row.chosen(i)) else None
+                        for i in range(len(row.boxes))
+                    ),
+                )
+            )
+            for row in self._rows
+            if row.is_ticked
         ]
-
 
     def table(self) -> TableData:
         """The compared channels and why they belong together."""
+        last = self.columnCount() - 1
         rows = [
-            (item.text(0), item.text(1), box.currentText(), item.text(3))
-            for item, _, box, _ in self._rows
-            if item.checkState(0) is Qt.CheckState.Checked and box.currentIndex() > 0
+            (
+                row.item.text(0),
+                row.item.text(1),
+                *(b.currentText() if b.currentIndex() > 0 else "-" for b in row.boxes),
+                row.item.text(last),
+            )
+            for row in self._rows
+            if row.is_ticked
         ]
-        return TableData(("Log 1", "Unit", "Log 2", "Match"), rows)
+        header = self.headerItem()
+        return TableData(tuple(header.text(i) for i in range(last + 1)), rows)
 
 
 def _name(recording: Recording, stream, channel) -> str:
@@ -258,44 +346,56 @@ def _name(recording: Recording, stream, channel) -> str:
 class ComparisonWindow(QMainWindow):
     def __init__(
         self,
-        first: ImportDocument,
-        second: ImportDocument,
+        documents: Sequence[ImportDocument],
         ticked: frozenset[str] = frozenset(),
         parent: QWidget | None = None,
     ) -> None:
+        """`ticked` are ids of channels in the first document, which is log 1."""
         super().__init__(parent)
-        self.setWindowTitle(f"Compare {first.filename} and {second.filename}")
+        if not 2 <= len(documents) <= MAX_LOGS:
+            raise ValueError(f"cannot compare {len(documents)} logs")
+        names = [d.filename for d in documents]
+        self.setWindowTitle(
+            f"Compare {names[0]} and {names[1]}" if len(names) == 2 else f"Compare {len(names)} logs"
+        )
         self.resize(1300, 800)
         self._ticked = ticked
+        self._shifts = [0.0] * len(documents)
         export_menu = self.menuBar().addMenu("&Export")
         self.report_action = export_menu.addAction("&Report as PDF...", self.export_report)
         self.report_action.setShortcut(QKeySequence.StandardKey.Print)
-        self.first_box = _segments("Log 1", first)
-        self.second_box = _segments("Log 2", second)
-        if first.sha256 == second.sha256 and self.second_box.count() > 1:
-            self.second_box.setCurrentIndex(1)  # two parts of the same file
-        self.facts = plain_label("")
+        self.log_boxes: list[QComboBox] = []
         logs = QGroupBox("Logs")
         form = QFormLayout(logs)
-        form.addRow("Log 1:", self.first_box)
-        form.addRow("Log 2:", self.second_box)
+        for number, document in enumerate(documents, start=1):
+            box = _segments(f"Log {number}", document)
+            # The parts of one file are compared with each other.
+            earlier = sum(d.sha256 == document.sha256 for d in documents[: number - 1])
+            box.setCurrentIndex(min(earlier, box.count() - 1))
+            box.activated.connect(self._show_recordings)
+            form.addRow(f"Log {number}:", box)
+            self.log_boxes.append(box)
+        self.facts = plain_label("")
         form.addRow(self.facts)
 
-        self.pairs = PairList()
+        self.matches = MatchList()
         self.view = ComparisonView()
-        self.shift_box = NumberBox("Move log 2 by")
+        self.move_box = QComboBox()
+        self.move_box.setAccessibleName("Log to move")
+        self.move_box.addItems([f"log {n}" for n in range(2, len(documents) + 1)])
+        self.shift_box = NumberBox("Move by")
         self.shift_box.setRange(-1e7, 1e7)
         self.starts_button = QPushButton("Match starts")
-        self.difference_box = QCheckBox("Difference (log 2 - log 1), using")
+        self.difference_box = QCheckBox("Difference from log 1, using")
         self.alignment_box = QComboBox()
-        self.alignment_box.setAccessibleName("Read log 2 from")
+        self.alignment_box.setAccessibleName("Read the other logs from")
         for alignment, text in _ALIGNMENTS.items():
             self.alignment_box.addItem(text, alignment)
         self.alignment_box.setEnabled(False)
         self.separate_box = QCheckBox("Separate graphs")
         controls = QHBoxLayout()
         for item in (
-            QLabel("Move log 2 by:"), self.shift_box, self.starts_button,
+            QLabel("Move"), self.move_box, QLabel("by:"), self.shift_box, self.starts_button,
             self.difference_box, self.alignment_box,
         ):
             controls.addWidget(item)
@@ -312,7 +412,7 @@ class ComparisonWindow(QMainWindow):
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(logs)
-        left_layout.addWidget(self.pairs, stretch=1)
+        left_layout.addWidget(self.matches, stretch=1)
         top = QWidget()
         top_layout = QVBoxLayout(top)
         top_layout.setContentsMargins(0, 0, 0, 0)
@@ -331,48 +431,57 @@ class ComparisonWindow(QMainWindow):
         self.setCentralWidget(splitter)
 
         self.view.changed.connect(self._show_measurements)
-        self.pairs.changed.connect(self._show_pairs)
-        self.shift_box.valueChanged.connect(self._show_pairs)
+        self.matches.changed.connect(self._show_matches)
+        self.move_box.activated.connect(self._show_shift)
+        self.shift_box.valueChanged.connect(self._move)
         self.starts_button.clicked.connect(self.match_starts)
         self.difference_box.toggled.connect(self.alignment_box.setEnabled)
-        self.difference_box.toggled.connect(self._show_pairs)
-        self.alignment_box.activated.connect(self._show_pairs)
-        self.separate_box.toggled.connect(self._show_pairs)
-        for box in (self.first_box, self.second_box):
-            box.activated.connect(self._show_recordings)
+        self.difference_box.toggled.connect(self._show_matches)
+        self.alignment_box.activated.connect(self._show_matches)
+        self.separate_box.toggled.connect(self._show_matches)
         self._show_recordings()
 
     @property
-    def recordings(self) -> tuple[Recording, Recording]:
-        return self.first_box.currentData(), self.second_box.currentData()
+    def recordings(self) -> tuple[Recording, ...]:
+        return tuple(box.currentData() for box in self.log_boxes)
 
     def _show_recordings(self) -> None:
-        first, second = self.recordings
-        self.facts.setText("\n".join(_facts(first, second)))
-        # A move that suited the previous recordings means nothing for these.
-        self.shift_box.blockSignals(True)
-        self.shift_box.setValue(0)
-        self.shift_box.blockSignals(False)
-        self.pairs.show_recordings(first, second, self._ticked)
+        self.facts.setText("\n".join(_facts(self.recordings)))
+        # Moves that suited the previous recordings mean nothing for these.
+        self._shifts = [0.0] * len(self.log_boxes)
+        self._show_shift()
+        self.matches.show_recordings(self.recordings, self._ticked)
 
-    def _show_pairs(self) -> None:
-        pairs = self.pairs.pairs()
-        self.starts_button.setEnabled(bool(pairs))
-        self.report_action.setEnabled(bool(pairs))
-        if pairs:
-            unit = clock_of(pairs[0].first[0])[1]
+    def _show_shift(self) -> None:
+        self.shift_box.blockSignals(True)
+        self.shift_box.setValue(self._shifts[self.move_box.currentIndex() + 1])
+        self.shift_box.blockSignals(False)
+
+    def _move(self, shift: float) -> None:
+        self._shifts[self.move_box.currentIndex() + 1] = shift
+        self._show_matches()
+
+    def _show_matches(self) -> None:
+        matches = self.matches.matches()
+        self.starts_button.setEnabled(bool(matches))
+        self.report_action.setEnabled(bool(matches))
+        if matches:
+            unit = clock_of(matches[0].places[0][0])[1]
             self.shift_box.setSuffix(f" {unit}")
-        self.view.show_pairs(
+        self.view.show_matches(
             self.recordings,
-            pairs,
-            self.shift_box.value(),
+            matches,
+            tuple(self._shifts),
             self.alignment_box.currentData() if self.difference_box.isChecked() else None,
             self.separate_box.isChecked(),
         )
 
     def match_starts(self) -> None:
-        if pairs := self.pairs.pairs():
-            self.shift_box.setValue(matching_starts(pairs))
+        if matches := self.matches.matches():
+            for log in range(1, len(self._shifts)):
+                self._shifts[log] = matching_start(matches, log)
+            self._show_shift()
+            self._show_matches()
 
     def _show_measurements(self) -> None:
         series, selection = self.view.series, self.view.selection
@@ -382,22 +491,23 @@ class ComparisonWindow(QMainWindow):
         self.tabs.setTabText(0, f"Statistics ({shown})")
         self.tabs.setTabText(1, f"States ({shown})")
 
-
     def export_report(self) -> None:
         """Save the comparison as it is shown now."""
         series, selection = self.view.series, self.view.selection
         if not series:
             return
-        first, second = self.recordings
+        recordings = self.recordings
         shown = scope(selection, "whole logs")
         report = Report(
-            "Comparison of two logs",
+            f"Comparison of {len(recordings)} logs",
             facts=[
                 (
-                    f"{name}, segment {r.segment.id}" if len(r.document.segments) > 1 else name,
+                    f"Log {n}, segment {r.segment.id}"
+                    if len(r.document.segments) > 1
+                    else f"Log {n}",
                     information(r.document),
                 )
-                for name, r in (("Log 1", first), ("Log 2", second))
+                for n, r in enumerate(recordings, start=1)
             ],
             panels=self.view.report_panels(),
             # The methods are in the table of calculated channels.
@@ -405,18 +515,18 @@ class ComparisonWindow(QMainWindow):
             tables=[
                 (f"Statistics ({shown})", numeric_table(series, selection)),
                 (f"States ({shown})", states_table(series, selection)),
-                ("Compared channels", self.pairs.table()),
+                ("Compared channels", self.matches.table()),
                 ("Calculated channels", calculations_table(series)),
             ],
         )
-        path = first.document.path
+        path = recordings[0].document.path
         message = save_report(
             self,
             report,
-            f"{len(self.pairs.pairs())} compared channel(s), graphs as on the screen, "
+            f"{len(self.matches.matches())} compared channel(s), graphs as on the screen, "
             f"tables for {shown}",
             path.with_name(f"{path.stem}_comparison.pdf"),
-            [first.document.path, second.document.path],
+            [r.document.path for r in recordings],
         )
         if message:
             self.statusBar().showMessage(message, 10_000)
@@ -443,20 +553,23 @@ def _segments(name: str, document: ImportDocument) -> QComboBox:
     return box
 
 
-def _facts(first: Recording, second: Recording) -> Sequence[str]:
+def _facts(recordings: Sequence[Recording]) -> list[str]:
     facts = []
-    for name, recording in (("Log 1", first), ("Log 2", second)):
+    seen: list[tuple[int, Recording]] = []
+    for number, recording in enumerate(recordings, start=1):
         if when := recording.segment.context.recorded_at:
-            facts.append(f"{name} recorded: {when}")
-    if first.is_same(second):
-        facts.append("Both are the same recording.")
-    elif first.controller is None or second.controller is None:
-        facts.append("The control unit is not known for both logs, so confirm each channel.")
-    elif first.controller != second.controller:
+            facts.append(f"Log {number} recorded: {when}")
+        if same := next((n for n, r in seen if r.is_same(recording)), None):
+            facts.append(f"Log {number} is the same recording as log {same}.")
+        seen.append((number, recording))
+    units = list(dict.fromkeys(r.controller for r in recordings))
+    if None in units:
+        facts.append("The control unit is not known for every log, so confirm the channels.")
+    elif len(units) > 1:
         facts.append(
-            f"Different control units ({first.controller} and {second.controller}), "
-            "so confirm each channel."
+            f"Different control units ({', '.join(units)}), so confirm the channels where the unit "
+            "is not that of log 1."
         )
     else:
-        facts.append(f"Same control unit: {first.controller}")
+        facts.append(f"Same control unit: {units[0]}")
     return facts

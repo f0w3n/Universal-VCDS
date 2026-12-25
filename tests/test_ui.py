@@ -158,11 +158,11 @@ def test_markers_are_listed(window):
 
 def test_cancel_keeps_the_open_log(window, monkeypatch):
     monkeypatch.setattr(ImportPreview, "exec", lambda self: 1)
-    window.open_path(fixture_path("markers.csv"))
+    window.open_paths([fixture_path("markers.csv")])
     opened = window.document
     assert opened.filename == "markers.csv"
     monkeypatch.setattr(ImportPreview, "exec", lambda self: 0)
-    window.open_path(fixture_path("one_channel.csv"))
+    window.open_paths([fixture_path("one_channel.csv")])
     assert window.document is opened
 
 
@@ -170,7 +170,7 @@ def test_import_settings_are_remembered(window, monkeypatch):
     seen = []
     monkeypatch.setattr(ImportPreview, "exec", lambda self: seen.append(self.options) or 1)
     chosen = ImportOptions(decimal=DecimalConvention.COMMA)
-    window.open_path(fixture_path("ambiguous_decimal.csv"), chosen)
+    window.open_paths([fixture_path("ambiguous_decimal.csv")], chosen)
     window.change_settings()
     assert seen == [chosen, chosen]
 
@@ -196,7 +196,7 @@ def test_close_log(window):
 def test_unreadable_file_is_reported(window, monkeypatch, tmp_path):
     shown = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a: shown.append(a[2]))
-    window.open_path(tmp_path / "missing.csv")
+    window.open_paths([tmp_path / "missing.csv"])
     assert "cannot be read" in shown[0]
     assert window.document is None
 
@@ -205,22 +205,23 @@ def test_main_opens_the_window_with_the_given_settings(monkeypatch):
     from main import main
 
     calls = []
-    monkeypatch.setattr(main_window, "run", lambda path, options: calls.append((path, options)) or 0)
+    monkeypatch.setattr(main_window, "run", lambda paths, options: calls.append((paths, options)) or 0)
     assert main([]) == 0
     assert main(["--window", "a.csv", "--decimal", "comma"]) == 0
-    assert calls[0] == (None, ImportOptions())
+    assert calls[0] == ([], ImportOptions())
+    assert calls[1][0] == [Path("a.csv")]
     assert calls[1][1].decimal is DecimalConvention.COMMA
 
 
-def test_packaged_program_opens_a_file_in_the_window(monkeypatch):
-    """A log dropped on the icon of the packaged program."""
+def test_packaged_program_opens_files_in_the_window(monkeypatch):
+    """Logs dropped on the icon of the packaged program."""
     from main import main
 
     calls = []
-    monkeypatch.setattr(main_window, "run", lambda path, options: calls.append(path) or 0)
+    monkeypatch.setattr(main_window, "run", lambda paths, options: calls.append(paths) or 0)
     monkeypatch.setattr("sys.frozen", True, raising=False)
-    assert main(["a.csv"]) == 0
-    assert calls == [Path("a.csv")]
+    assert main(["a.csv"]) == main(["a.csv", "b.csv"]) == 0
+    assert calls == [[Path("a.csv")], [Path("a.csv"), Path("b.csv")]]
 
 
 def test_user_guide_is_shown(window, monkeypatch):
@@ -231,7 +232,7 @@ def test_user_guide_is_shown(window, monkeypatch):
 
     monkeypatch.setattr(QDialog, "exec", read)
     window.show_guide()
-    assert "Open a log" in texts[0] and "**" not in texts[0]
+    assert "Open one log" in texts[0] and "**" not in texts[0]
 
 
 def test_about_shows_the_version(window, monkeypatch):

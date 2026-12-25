@@ -5,12 +5,12 @@ import pytest
 
 from app.analysis.calculations import Alignment, CalculationError
 from app.analysis.comparison import (
-    Pair,
+    Match,
     Recording,
+    aligned_series,
     candidates,
     difference,
-    matching_starts,
-    paired_series,
+    matching_start,
 )
 from app.analysis.statistics import numeric_statistics
 from test_calculations import altered
@@ -28,7 +28,7 @@ def matches(first, name, second):
 def pair_of(first, second, name):
     stream, channel = next((s, c) for s, c in first.channels() if c.display_label == name)
     best = candidates(first, stream, channel, second)[0]
-    return Pair((stream, channel), (best.stream, best.channel))
+    return Match(((stream, channel), (best.stream, best.channel)))
 
 
 def with_controller(document, part_number):
@@ -98,7 +98,7 @@ def test_channels_without_a_clock_are_not_offered(load):
 def test_shift_moves_the_axis_but_not_the_clock(load):
     first, second = recording(load("cluster_driving.CSV")), recording(load("cluster_engine_start.CSV"))
     pair = pair_of(first, second, "Vehicle Speed")
-    one, two = paired_series(first, second, pair, 100.0)
+    one, two = aligned_series((first, second), pair, (0.0, 100.0))
     assert one.x is not one.time and np.array_equal(one.x, one.time)
     assert np.allclose(two.x, two.time + 100)
     assert two.moment(0) == f"{two.time[0]:.2f} s"
@@ -108,7 +108,7 @@ def test_shift_moves_the_axis_but_not_the_clock(load):
 def test_range_is_measured_on_the_shared_axis(load):
     first = recording(load("markers.csv"))
     pair = pair_of(first, first, "Engine Speed")
-    one, two = paired_series(first, first, pair, 0.3)
+    one, two = aligned_series((first, first), pair, (0.0, 0.3))
     assert numeric_statistics(one, (0.6, 0.9)).first == 1500
     assert numeric_statistics(two, (0.6, 0.9)).first == 900
 
@@ -120,7 +120,7 @@ def shaped(load):
     pair = pair_of(first, first, "Engine Speed")
 
     def make(one, two, shift):
-        a, b = paired_series(first, first, pair, shift)
+        a, b = aligned_series((first, first), pair, (0.0, shift))
         result = []
         for series, numbers, name in ((a, one, "Log 1: "), (b, two, "Log 2: ")):
             new = altered(series, numbers)
@@ -158,8 +158,8 @@ def test_logs_that_do_not_overlap_have_no_difference(shaped):
 def test_matching_starts(load):
     first, second = recording(load("cluster_driving.CSV")), recording(load("markers.csv"))
     one = first.channels()[0]
-    assert matching_starts([Pair(one, second.channels()[0])]) == 448.75
-    assert matching_starts([Pair(one, second.channels()[1])]) == 448.65
+    assert matching_start([Match((one, second.channels()[0]))], 1) == 448.75
+    assert matching_start([Match((one, second.channels()[1]))], 1) == 448.65
 
 
 def test_the_same_recording_is_recognised(load):
@@ -167,3 +167,18 @@ def test_the_same_recording_is_recognised(load):
     again = load("resumed_same_layout.csv")
     assert recording(document).is_same(recording(again))
     assert not recording(document).is_same(recording(again, 1))
+
+
+def test_three_logs_share_the_axis_of_log_1(load):
+    first, second = recording(load("cluster_driving.CSV")), recording(load("cluster_engine_start.CSV"))
+    pair = pair_of(first, second, "Vehicle Speed")
+    logs = (first, second, second, first)
+    match = Match((*pair.places, None, pair.places[0]))
+    one, two, none, four = aligned_series(logs, match, (0.0, 100.0, 5.0, -2.0))
+    assert none is None
+    assert np.allclose(two.x, two.time + 100) and np.allclose(four.x, one.x - 2)
+    assert four.name == "Log 4: Vehicle Speed"
+    assert difference(one, four, 0.0, Alignment.NEAREST, "d").name.startswith("Log 4 - log 1: ")
+    # A log without the channel cannot be lined up by it.
+    assert matching_start([match], 2) == 0 and matching_start([match], 3) == 0
+    assert matching_start([match], 1) == pytest.approx(one.time[0] - two.time[0], abs=0.006)

@@ -107,25 +107,27 @@ quarter of the channel's range, or half of its fastest change.
 The list shows markers, notes and the events of ticked channels, inside the selected range if there is
 one.
 
-## Comparing two logs
+## Comparing logs
 
-**Which channels belong together.** A pair is used without asking only if all of these are the same
-in both logs: control unit part number, measuring group and field (or location identifier), name and
-unit. If several channels fit equally well, or anything differs or is unknown, you choose the pair. Only
+Two to eight logs can be compared. Each of the others is compared with log 1, never with one another.
+
+**Which channels belong together.** A match is used without asking only if all of these are the same
+in log 1 and the other log: control unit part number, measuring group and field (or location identifier), name and
+unit. If several channels fit equally well, or anything differs or is unknown, you choose the channel. Only
 channels with the same unit and the same kind of clock are offered, because units are never converted.
 
-**Time.** Log 1 decides the X axis. Log 2 can be moved along it by a number of seconds that you give.
-"Match starts" puts the first samples of the compared channels at the same place. The recordings are not
+**Time.** Log 1 decides the X axis. The others can each be moved along it by a number of seconds that you
+give. "Match starts" puts the first samples of the compared channels at the same place in every log. The recordings are not
 stretched, and equal times do not mean equal driving situations.
 
 **Readings and statistics.** A selected range is measured on the X axis. The time shown with a value is
-always that of its own log, so a moved log 2 shows a different time than the axis.
+always that of its own log, so a moved log shows a different time than the axis.
 
-**Difference.** Log 2 - log 1, with one value per sample of log 1. Log 2 is read from its nearest sample,
+**Difference.** The other log - log 1, with one value per sample of log 1. The other log is read from its nearest sample,
 at most one typical sampling interval away, or interpolated linearly if you choose so. It is never
 interpolated across a gap. The method and the longest distance used are shown above the graphs.
 
-**Separate graphs** have the same scale for both logs. Text states are always drawn separately.
+**Separate graphs** have the same scale for every log. Text states are always drawn separately.
 
 ## CSV export
 
