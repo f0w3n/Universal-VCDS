@@ -546,6 +546,7 @@ class MainWindow(QMainWindow):
             saved_axis(self.graph.timeline),
             self.graph.selection,
             self.graph.view,
+            tuple(self.graph.own_colours.items()),
         )
 
     def _log_chosen(self, index: int) -> None:
@@ -580,6 +581,8 @@ class MainWindow(QMainWindow):
         self.messages.show_table(messages)
         self.tabs.setTabText(self.tabs.indexOf(self.messages), f"Messages ({len(messages.rows)})")
         self.pages.setCurrentWidget(self.workspace)
+        # The arrow keys then move along the graph at once.
+        self.graph.setFocus()
         self._refresh_actions()
 
     def _show_title(self) -> None:

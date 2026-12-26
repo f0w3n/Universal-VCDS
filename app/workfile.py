@@ -10,8 +10,9 @@ import hashlib
 import json
 import math
 import os
+import re
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, get_args, get_origin, get_type_hints
@@ -44,6 +45,11 @@ class WorkFileError(Exception):
 
 
 # Contents of the file. Its keys are the names of these fields.
+
+
+def _added_later() -> Any:
+    """A list that files of older versions do not have."""
+    return field(default=(), metadata={"optional": True})
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,8 @@ class LogWork:
     axis: SavedAxis | None = None
     selection: tuple[float, float] | None = None
     view: tuple[float, float] | None = None
+    # Chosen by the user: channel and colour.
+    own_colours: tuple[tuple[str, str], ...] = _added_later()
 
     @property
     def effort(self) -> tuple:
@@ -108,6 +116,8 @@ class ComparisonWork:
     separate: bool
     selection: tuple[float, float] | None = None
     view: tuple[float, float] | None = None
+    # Chosen by the user: position of the log and colour.
+    own_colours: tuple[tuple[int, str], ...] = _added_later()
 
     @property
     def effort(self) -> tuple:
@@ -252,7 +262,8 @@ def _decode(kind: Any, data: Any) -> Any:
     if is_dataclass(kind):
         if not isinstance(data, dict):
             raise ValueError(f"{kind.__name__} is missing")
-        hints = get_type_hints(kind)
+        optional = {f.name for f in fields(kind) if f.metadata.get("optional")}
+        hints = {n: h for n, h in get_type_hints(kind).items() if n in data or n not in optional}
         if missing := hints.keys() - data.keys():
             raise ValueError(f"{kind.__name__} has no {', '.join(sorted(missing))}")
         return kind(**{name: _decode(hint, data[name]) for name, hint in hints.items()})
@@ -285,6 +296,9 @@ def _check(work: Work) -> None:
         raise ValueError("a log is missing from the list")
     if len(work.open) > MAX_LOGS or any(len(c.logs) > MAX_LOGS for c in work.comparisons):
         raise ValueError("there are too many logs")
+    works = [o.work for o in work.open if o.work] + [c.work for c in work.comparisons]
+    if not all(re.fullmatch("#[0-9a-f]{6}", c) for w in works for _, c in w.own_colours):
+        raise ValueError("a colour is not readable")
     for log in work.logs:
         log.options  # an unknown decimal separator raises KeyError
     for comparison in work.comparisons:

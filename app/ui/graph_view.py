@@ -41,6 +41,7 @@ class GraphView(PlotArea):
     def clear(self) -> None:
         self._timelines, self._choices, self._slots, self._events = [], [], {}, []
         self.selection = self.cursor_x = None
+        self.own_colours = {}
         self.axis_box.clear()
         self._rebuild()
 
@@ -83,6 +84,7 @@ class GraphView(PlotArea):
             if saved_axis(timeline) == work.axis:
                 self.axis_box.setCurrentIndex(index)
         self._slots = dict(work.colours)
+        self.own_colours = dict(work.own_colours)
         self.selection = (min(work.selection), max(work.selection)) if work.selection else None
         self.cursor_x = None
         self._rebuild()
@@ -117,7 +119,7 @@ class GraphView(PlotArea):
     def _make_panels(self, theme: Theme) -> list[Panel]:
         panels = [
             Panel(members, theme, self.timeline, self._events)
-            for members in self._grouped(theme.colours)
+            for members in self._grouped(theme)
         ]
         for panel in panels:
             panel.plot.scene().sigMouseClicked.connect(self._mouse_clicked)
@@ -126,8 +128,15 @@ class GraphView(PlotArea):
     def _x_label(self) -> str:
         return self.timeline.label
 
-    def _grouped(self, colours: list[str]) -> list[list[tuple[Series, str]]]:
+    def _colour_key(self, series: Series) -> str:
+        return series.channel.id
+
+    def _colour_name(self, series: Series) -> str:
+        return series.name
+
+    def _grouped(self, theme: Theme) -> list[list[tuple[Series, str]]]:
         """Split the series into panels by unit, at most one per colour in each."""
+        colours = theme.colours
         drawn = [s for s in self.series if s.drawing]
         keys = {}
         for series in drawn:
@@ -142,7 +151,8 @@ class GraphView(PlotArea):
                 used = {self._slots.get(i) for i, key in keys.items() if key == keys[own]}
                 self._slots[own] = next(n for n in range(len(used) + 1) if n not in used)
             page, colour = divmod(self._slots[own], len(colours))
-            panels.setdefault((keys[own], page), []).append((series, colours[colour]))
+            shown = self._colour_of(series, colours[colour], theme)
+            panels.setdefault((keys[own], page), []).append((series, shown))
         return list(panels.values())
 
     def _notes(self) -> list[str]:

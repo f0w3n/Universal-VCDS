@@ -42,8 +42,14 @@ own.
 - **Zoom:** turn the mouse wheel over a graph.
 - **Move:** drag a graph sideways.
 - **Everything:** choose **Show all**.
-- **Read values:** move the mouse over a graph, or click it and use the left and right arrow keys.
-  Each value is shown with the time it was measured.
+- **Read values:** move the mouse over a graph, or use the arrow keys. Each value is shown with the time
+  it was measured.
+- **Arrow keys:** Left and Right go from one sample to the next. With Ctrl they go a tenth of the visible
+  part at a time, and a zoomed graph moves along. Home and End go to the first and last sample. The keys
+  work when a log opens and whenever the mouse has been moved over a graph.
+- **Colours:** choose **Colours** and a channel, or click the colour in front of its name above the graph.
+  **Use original colours** in the same menu takes all your choices back. A colour that could not be seen on
+  the background is drawn a little darker or lighter.
 - **X axis:** choose time or sample number. A log with several recording segments shows one segment
   at a time.
 
@@ -106,7 +112,7 @@ ends in `.uvcds`:
 
 - notes, comments and the events you have found
 - calculated channels
-- ticked channels, the X axis, the selected range and the zoom
+- ticked channels, your colours, the X axis, the selected range and the zoom
 - comparisons, with the channels you chose and how far each log was moved
 
 Open it with **File > Open work** (Ctrl+Shift+O) or **Continue saved work** on the first page. You can also
@@ -130,7 +136,7 @@ Open several logs at once, or open one and choose **Analysis > Compare with othe
 can be compared. The comparison opens in its own window.
 
 - Each channel you tick gets its own graph, where every log has its own colour. The colour of a log is the
-  same in all graphs.
+  same in all graphs, and you can change it with **Colours**.
 - Channels that are certainly the same are matched for you. For the others, choose the channel of each log
   yourself. The **Match** column tells why. A log can also be left out of a channel with **Choose...**.
 - **Match starts** puts the beginnings of all logs at the same place. To move one log, choose it after

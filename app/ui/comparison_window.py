@@ -125,9 +125,13 @@ class ComparisonView(PlotArea):
 
     def _make_panels(self, theme: Theme) -> list[Panel]:
         panels = []
-        for logs, differences in self._groups:
+
+        def coloured(log: int, series: Series) -> tuple[Series, str]:
             # Colours follow the log, so that a log looks the same in every panel.
-            members = [(s, c) for s, c in zip(logs, theme.colours) if s is not None and s.drawing]
+            return series, self._colour_of(series, theme.colours[log], theme)
+
+        for logs, differences in self._groups:
+            members = [coloured(i, s) for i, s in enumerate(logs) if s is not None and s.drawing]
             numeric = [m for m in members if m[0].is_numeric]
             if numeric and not self._separate:
                 panels.append(Panel(numeric, theme))
@@ -140,8 +144,22 @@ class ComparisonView(PlotArea):
                         panel.fix_y(float(np.nanmin(values)), float(np.nanmax(values)))
             panels += [panel for _, panel in own]
             if differences:
-                panels.append(Panel([(s, theme.colours[i]) for i, s in differences.items()], theme))
+                panels.append(Panel([coloured(i, s) for i, s in differences.items()], theme))
         return panels
+
+    def _colour_key(self, series: Series) -> int | None:
+        """The position of the log. A difference has the colour of the other log."""
+        places = (
+            log
+            for logs, differences in self._groups
+            for log, item in (*enumerate(logs), *differences.items())
+            if item is series
+        )
+        return next(places, None)
+
+    def _colour_name(self, series: Series) -> str:
+        log = self._colour_key(series)
+        return f"Log {log + 1}: {self._recordings[log].document.filename}"
 
     def _x_label(self) -> str:
         timeline = self._groups[0][0][0].timeline
@@ -484,6 +502,8 @@ class ComparisonWindow(QMainWindow):
         self.alignment_box.activated.connect(self._show_matches)
         self.separate_box.toggled.connect(self._show_matches)
         self._show_recordings()
+        # The arrow keys then move along the graph at once.
+        self.view.setFocus()
 
     @property
     def recordings(self) -> tuple[Recording, ...]:
@@ -507,6 +527,7 @@ class ComparisonWindow(QMainWindow):
             self.separate_box.isChecked(),
             self.view.selection,
             self.view.view,
+            tuple(sorted(self.view.own_colours.items())),
         )
 
     def restore(self, work: ComparisonWork) -> list[str]:
@@ -531,6 +552,7 @@ class ComparisonWindow(QMainWindow):
         self._show_recordings()
         problems = self.matches.restore(work.matches, self._ticked)
         self._shifts = list(work.shifts)
+        self.view.own_colours = dict(work.own_colours)
         self._show_shift()
         self._show_matches()
         self.view.select(work.selection)

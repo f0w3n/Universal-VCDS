@@ -12,11 +12,24 @@ from dataclasses import dataclass
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QFontMetrics, QKeyEvent, QPainter, QPalette
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFontMetrics,
+    QIcon,
+    QKeyEvent,
+    QPainter,
+    QPalette,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QColorDialog,
     QGraphicsItem,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -41,7 +54,11 @@ _NUMERIC_HEIGHT = 130
 _STATE_HEIGHT = 65
 _PAPER_HEIGHT = 210
 _LABEL_LENGTH = 30
+# A line that contrasts less with the background can hardly be seen.
+_MIN_CONTRAST = 1.5
 _SYMBOLS = {EventKind.PEAK: "t1", EventKind.LOW: "t", EventKind.RISE: "d", EventKind.FALL: "d"}
+
+
 @dataclass(frozen=True)
 class Theme:
     background: str
@@ -59,9 +76,36 @@ class Theme:
     def paper(cls) -> Theme:
         return cls("#ffffff", "#000000", _LIGHT)
 
+    def visible(self, colour: str) -> str:
+        """The colour, or the nearest shade of it that can be seen on the background."""
+        shade, text = QColor(colour), QColor(self.text)
+        for part in range(21):
+            mixed = QColor.fromRgbF(
+                *(
+                    a + (b - a) * part / 20
+                    for a, b in zip(shade.getRgbF()[:3], text.getRgbF()[:3])
+                )
+            )
+            if _contrast(mixed, QColor(self.background)) >= _MIN_CONTRAST:
+                return mixed.name()
+        return self.text
+
+
+def _contrast(one: QColor, two: QColor) -> float:
+    """Contrast ratio as WCAG defines it, from 1 to 21."""
+    lights = []
+    for colour in (one, two):
+        parts = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+                 for c in colour.getRgbF()[:3])
+        lights.append(sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), parts)) + 0.05)
+    return max(lights) / min(lights)
+
 
 class Panel(QWidget):
     """One plot. `members` pairs each series with its colour."""
+
+    # The user clicked the colour of this series.
+    colour_clicked = Signal(object)
 
     def __init__(
         self,
@@ -76,6 +120,8 @@ class Panel(QWidget):
         self.title = QLabel()
         self.title.setTextFormat(Qt.TextFormat.RichText)
         self.title.setWordWrap(True)
+        self.title.setToolTip("Click a colour to change it")
+        self.title.linkActivated.connect(self._link_clicked)
         self.plot = pg.PlotWidget(background=theme.background)
         # Key presses belong to the graph view, which moves the cursor.
         self.plot.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -222,14 +268,18 @@ class Panel(QWidget):
                 item.setExportMode(True, {"antialias": True, "painter": painter})
         self.plot.render(painter, target, self.plot.viewport().rect())
 
+    def _link_clicked(self, index: str) -> None:
+        self.colour_clicked.emit(self.members[int(index)][0])
+
     def show_cursor(self, x: float | None) -> None:
         self.cursor.setVisible(x is not None)
         if x is not None:
             self.cursor.setValue(x)
         parts, dots = [], []
-        for series, colour in self.members:
+        for place, (series, colour) in enumerate(self.members):
             text = (
-                f'<span style="color:{colour}">&#9644;</span> {html.escape(series.name)}'
+                f'<a href="{place}" style="color:{colour}; text-decoration:none">&#9644;</a> '
+                f"{html.escape(series.name)}"
             )
             if x is not None:
                 index = series.nearest(x)
@@ -277,6 +327,8 @@ class PlotArea(QWidget):
         self.cursor_x: float | None = None
         self.panels: list[Panel] = []
         self.notes: list[str] = []
+        # Colours chosen by the user. What a key means is decided by the subclass.
+        self.own_colours: dict[str | int, str] = {}
         self._syncing = False
 
         self.range_button = QPushButton("Select range")
@@ -294,6 +346,12 @@ class PlotArea(QWidget):
         for item in (self.all_button, self.range_button, *self._range_controls):
             self.bar.addWidget(item)
         self.bar.addStretch()
+        self.colour_button = QPushButton("Colours")
+        self.colour_menu = QMenu(self.colour_button)
+        self.colour_menu.aboutToShow.connect(self._fill_colour_menu)
+        self.colour_menu.triggered.connect(self._colour_chosen)
+        self.colour_button.setMenu(self.colour_menu)
+        self.bar.addWidget(self.colour_button)
 
         self.notice = plain_label("")
         self.scroll = QScrollArea()
@@ -319,6 +377,13 @@ class PlotArea(QWidget):
         raise NotImplementedError
 
     def _x_label(self) -> str:
+        raise NotImplementedError
+
+    def _colour_key(self, series: Series) -> str | int | None:
+        """Series with the same key have the same colour. None if it is not drawn any more."""
+        raise NotImplementedError
+
+    def _colour_name(self, series: Series) -> str:
         raise NotImplementedError
 
     def _notes(self) -> list[str]:
@@ -347,6 +412,9 @@ class PlotArea(QWidget):
             panel.box.sigXRangeChanged.connect(self._x_range_changed)
             panel.region.sigRegionChanged.connect(self._region_dragged)
             panel.plot.scene().sigMouseMoved.connect(self._mouse_handler(panel))
+            panel.colour_clicked.connect(
+                self.choose_colour, Qt.ConnectionType.QueuedConnection
+            )
         if not self.panels:
             hint = plain_label("" if self.series else self.hint)
             hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -476,6 +544,7 @@ class PlotArea(QWidget):
         self.range_button.setChecked(on)
         self.range_button.setEnabled(bool(self.panels))
         self.all_button.setEnabled(bool(self.panels))
+        self.colour_button.setEnabled(bool(self.panels))
         for item in self._range_controls:
             item.setVisible(on)
         if self.selection:
@@ -490,12 +559,55 @@ class PlotArea(QWidget):
                 panel.region.setRegion(self.selection)
         self._syncing = False
 
+    # Colours
+
+    def _colour_of(self, series: Series, usual: str, theme: Theme) -> str:
+        own = self.own_colours.get(self._colour_key(series))
+        return theme.visible(own) if own else usual
+
+    def _coloured(self) -> dict[str | int, tuple[Series, str]]:
+        """One drawn series and its colour for each key."""
+        found = {}
+        for panel in self.panels:
+            for series, colour in panel.members:
+                found.setdefault(self._colour_key(series), (series, colour))
+        return found
+
+    def _fill_colour_menu(self) -> None:
+        self.colour_menu.clear()
+        for key, (series, colour) in self._coloured().items():
+            picture = QPixmap(16, 16)
+            picture.fill(colour)
+            # In a menu, & would mark a shortcut letter.
+            text = self._colour_name(series).replace("&", "&&")
+            self.colour_menu.addAction(QIcon(picture), f"{text}...").setData(key)
+        self.colour_menu.addSeparator()
+        self.colour_menu.addAction("Use original colours").setEnabled(bool(self.own_colours))
+
+    def _colour_chosen(self, action: QAction) -> None:
+        if (key := action.data()) is None:
+            self.own_colours = {}
+            self._rebuild(keep_view=True)
+        elif key in (drawn := self._coloured()):
+            self.choose_colour(drawn[key][0])
+
+    def choose_colour(self, series: Series) -> None:
+        key = self._colour_key(series)
+        if key not in (drawn := self._coloured()):
+            return
+        name = self._colour_name(series)
+        colour = QColorDialog.getColor(QColor(drawn[key][1]), self, f"Colour of {name}")
+        if colour.isValid():
+            self.own_colours[key] = colour.name()
+            self._rebuild(keep_view=True)
+
     # Cursor
 
-    def _mouse_handler(self, panel: _Panel) -> Callable:
+    def _mouse_handler(self, panel: Panel) -> Callable:
         def moved(position) -> None:
             if panel.box.sceneBoundingRect().contains(position):
                 self.set_cursor(panel.box.mapSceneToView(position).x())
+                self._take_keys()
 
         return moved
 
@@ -504,20 +616,44 @@ class PlotArea(QWidget):
         for panel in self.panels:
             panel.show_cursor(x)
 
+    def _take_keys(self) -> None:
+        """Let the arrow keys work without a click, unless the user is typing somewhere."""
+        if not isinstance(self.window().focusWidget(), (QAbstractSpinBox, QLineEdit)):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Arrow keys step the cursor from one sample to the next."""
-        if event.key() not in (Qt.Key.Key_Left, Qt.Key.Key_Right) or not self.panels:
+        """Left and Right step from one sample to the next, and with Ctrl a longer way."""
+        key = event.key()
+        if not self.panels or key not in (
+            Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End
+        ):
             super().keyPressEvent(event)
             return
         xs = np.unique(np.concatenate([s.x[np.isfinite(s.x)] for s in self.series]))
+        if key in (Qt.Key.Key_Home, Qt.Key.Key_End):
+            self.go_to(float(xs[0 if key == Qt.Key.Key_Home else -1]))
+            return
         low, high = self.panels[0].box.viewRange()[0]
         x = self.cursor_x if self.cursor_x is not None else low
-        if event.key() == Qt.Key.Key_Right:
+        forward = key == Qt.Key.Key_Right
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self._slide((high - low) / 10 * (1 if forward else -1), x)
+            return
+        if forward:
             index = min(int(np.searchsorted(xs, x, side="right")), len(xs) - 1)
         else:
             index = max(int(np.searchsorted(xs, x, side="left")) - 1, 0)
-        x = float(xs[index])
-        self.go_to(x)
+        self.go_to(float(xs[index]))
+
+    def _slide(self, distance: float, x: float) -> None:
+        """Move the visible part and the cursor along the X axis, up to its ends."""
+        low, high = self.panels[0].box.viewRange()[0]
+        first, last = self._full_view()
+        shift = min(max(distance, first - low), last - high)
+        if shift * distance > 0:
+            self._set_view(low + shift, high + shift)
+        start, end = self._extent()
+        self.go_to(min(max(x + distance, start), end))
 
     def go_to(self, x: float) -> None:
         """Move the cursor to x and scroll there if it is out of sight."""
