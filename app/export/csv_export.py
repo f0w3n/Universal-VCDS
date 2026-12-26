@@ -16,6 +16,12 @@ class ExportError(Exception):
     pass
 
 
+def refuse_original(target: Path, originals: Sequence[Path]) -> None:
+    """Raise ExportError if saving to `target` would replace a log."""
+    if target.exists() and any(p.exists() and target.samefile(p) for p in originals):
+        raise ExportError("The original log is never overwritten. Choose another file name.")
+
+
 def export_csv(
     target: Path,
     document: ImportDocument,
@@ -82,8 +88,7 @@ def export_events(target: Path, document: ImportDocument, events: Sequence[Event
 
 
 def _write(target: Path, document: ImportDocument, rows: Sequence[Sequence[str]]) -> None:
-    if target.exists() and target.samefile(document.path):
-        raise ExportError("The original log is never overwritten. Choose another file name.")
+    refuse_original(target, [document.path])
     # The BOM lets Excel recognise UTF-8.
     with target.open("w", encoding="utf-8-sig", newline="") as file:
         csv.writer(file, delimiter=document.delimiter or ",").writerows(rows)

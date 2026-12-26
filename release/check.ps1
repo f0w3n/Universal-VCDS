@@ -16,6 +16,8 @@ $unpacked = Join-Path ([IO.Path]::GetTempPath()) '_MEI'
 $blocked = 'adaptation_record.csv', 'ambiguous_decimal.csv', 'ambiguous_delimiter.csv',
     'basic_settings_record.csv', 'blockmap-000-000-000-A.CSV'
 
+$settings = Join-Path ([IO.Path]::GetTempPath()) "universal-vcds-check-$PID"
+
 function Start-Clean([string]$File) {
     $info = New-Object Diagnostics.ProcessStartInfo $Program
     if ($File) { $info.Arguments = '"' + $File + '"' }
@@ -25,6 +27,8 @@ function Start-Clean([string]$File) {
     foreach ($name in @($info.EnvironmentVariables.Keys)) {
         if ($keep -notcontains $name) { $info.EnvironmentVariables.Remove($name) }
     }
+    # The logs opened here must not fill the user's own list of recent files.
+    $info.EnvironmentVariables['LOCALAPPDATA'] = $settings
     $info.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
     [Diagnostics.Process]::Start($info)
 }
@@ -95,5 +99,6 @@ foreach ($file in $files) {
     }
     if ($result -ne 'ok') { $failed++; "FAILED $($file.Name): $result" }
 }
+Remove-Item $settings -Recurse -Force -ErrorAction SilentlyContinue
 "$($files.Count - $failed) of $($files.Count) logs behaved as expected"
 exit [int]($failed -gt 0)

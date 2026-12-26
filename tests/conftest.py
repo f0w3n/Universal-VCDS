@@ -13,6 +13,12 @@ def fixture_path(name: str) -> Path:
     return matches[0]
 
 
+@pytest.fixture(autouse=True)
+def own_settings(tmp_path_factory, monkeypatch):
+    """The tests must not touch the user's list of recent files."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("settings")))
+
+
 @pytest.fixture
 def load():
     return lambda name, **options: import_file(fixture_path(name), **options)

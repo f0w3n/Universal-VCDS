@@ -7,7 +7,7 @@ It is an independent program, not made or endorsed by Ross-Tech.
 
 ## Open one log
 
-1. Choose **File > Open logs**, or drag a log onto the program's icon.
+1. Choose **File > Open logs**, or drag a log to the window or onto the program's icon.
 2. The preview shows how each column was read. Look at the **Messages** tab if there are warnings.
 3. If the program could not decide a setting, such as the decimal separator, choose it at the top.
    **Import** stays disabled until then.
@@ -15,10 +15,14 @@ It is an independent program, not made or endorsed by Ross-Tech.
 
 **File > Import settings** opens the preview again later.
 
+**File > Open recent** and the first page list the logs and saved work that you opened last. Logs that were
+opened together open together again. The list is kept only on this computer, and **Clear list** empties it.
+
 ## Open several logs into one graph
 
 1. Choose **File > Open logs** and pick up to eight files: hold Ctrl and click each, or hold Shift to pick
-   a whole row. You can also drag several files onto the program's icon.
+   a whole row. You can also drag several files to the window or onto the
+   program's icon.
 2. A list shows whether each file can be opened. Double-click a file to see its preview or to choose a
    missing setting. Untick the files you do not want.
 3. The other logs are compared with log 1. To change which one it is, select a file and choose **Move up**.
@@ -80,7 +84,7 @@ other channel. **Analysis > Remove calculated channel** removes the one that is 
 Channels from different groups are not measured at the same moment. The dialog tells how far apart the
 samples are. While a value changes quickly, that alone can cause a difference.
 
-Calculated channels are not stored. Export them if you want to keep them.
+Calculated channels are not added to the log. Save them with **File > Save work**, or export them.
 
 ## Events and notes
 
@@ -106,7 +110,7 @@ ends in `.uvcds`:
 - comparisons, with the channels you chose and how far each log was moved
 
 Open it with **File > Open work** (Ctrl+Shift+O) or **Continue saved work** on the first page. You can also
-drag the file onto the program's icon.
+drag the file to the window or onto the program's icon.
 
 - **Keep the logs.** The file has no measurements, only the places of the logs. If a log has been moved,
   the program asks where it is now. If you keep the logs and the work file together, you can move or copy
@@ -139,7 +143,7 @@ A difference is only meaningful where the logs were recorded in a similar situat
 rarely alike second by second, so compare similar parts with a range instead.
 
 The window compares recorded channels only, not calculated ones. Save the result with **Export > Report
-as PDF**.
+as PDF** or **Export > Graph as picture**.
 
 ## Save a report as PDF
 
@@ -154,6 +158,15 @@ the report a heading and write your own comments in it.
 
 The report has the file name of the log but not its folder. A report cannot be opened again in the program,
 so save your work too if you want to continue.
+
+## Save the graph as a picture
+
+Choose **Export > Graph as picture** (Ctrl+Shift+P) in the main window or in the comparison window to save a
+PNG picture, for example for a message or a forum.
+
+- The picture shows the graphs as they are in the window, with the same zoom and range, but always on white.
+- The name of the log and the time it was recorded are at the top.
+- If there are too many graphs for one picture, tick fewer channels or use the PDF report.
 
 ## Save to CSV
 

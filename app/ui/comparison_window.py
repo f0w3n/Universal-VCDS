@@ -43,6 +43,7 @@ from app.ui.measurements import number, numeric_table, states_table
 from app.ui.log_information import information, scope
 from app.ui.number_box import NumberBox
 from app.ui.pdf_report import Report, calculations_table, save_report
+from app.ui.picture import save_picture
 from app.ui.plot_area import Panel, PlotArea, Theme
 from app.ui.tables import TableData, TableView
 from app.workfile import ComparisonWork, SavedMatch
@@ -405,6 +406,8 @@ class ComparisonWindow(QMainWindow):
         export_menu = self.menuBar().addMenu("&Export")
         self.report_action = export_menu.addAction("&Report as PDF...", self.export_report)
         self.report_action.setShortcut(QKeySequence.StandardKey.Print)
+        self.picture_action = export_menu.addAction("&Graph as picture...", self.export_picture)
+        self.picture_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
         self.log_boxes: list[QComboBox] = []
         logs = QGroupBox("Logs")
         form = QFormLayout(logs)
@@ -551,6 +554,7 @@ class ComparisonWindow(QMainWindow):
         matches = self.matches.matches()
         self.starts_button.setEnabled(bool(matches))
         self.report_action.setEnabled(bool(matches))
+        self.picture_action.setEnabled(bool(matches))
         if matches:
             unit = clock_of(matches[0].places[0][0])[1]
             self.shift_box.setSuffix(f" {unit}")
@@ -613,6 +617,22 @@ class ComparisonWindow(QMainWindow):
             f"tables for {shown}",
             path.with_name(f"{path.stem}_comparison.pdf"),
             [r.document.path for r in recordings],
+        )
+        if message:
+            self.statusBar().showMessage(message, 10_000)
+
+
+    def export_picture(self) -> None:
+        """Save the graphs as they are shown now."""
+        if not self.view.panels:
+            return
+        path = self.recordings[0].document.path
+        message = save_picture(
+            self,
+            self.view,
+            "\n".join(f"Log {n}: {r.title}" for n, r in enumerate(self.recordings, start=1)),
+            path.with_name(f"{path.stem}_comparison.png"),
+            [r.document.path for r in self.recordings],
         )
         if message:
             self.statusBar().showMessage(message, 10_000)

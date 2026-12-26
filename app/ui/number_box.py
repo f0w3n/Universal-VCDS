@@ -18,6 +18,8 @@ class NumberBox(QDoubleSpinBox):
         self.setAccessibleName(name)
         self.setLocale(QLocale(QLocale.Language.C))
         self.setKeyboardTracking(False)
+        # A log dragged here must reach the window instead of becoming text.
+        self.lineEdit().setAcceptDrops(False)
 
     def _with_point(self, text: str) -> str:
         suffix = self.suffix()

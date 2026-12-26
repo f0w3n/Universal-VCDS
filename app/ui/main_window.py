@@ -10,8 +10,15 @@ from pathlib import Path
 from types import TracebackType
 from uuid import uuid4
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
+from PySide6.QtCore import QMimeData, Qt, Signal
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QDragEnterEvent,
+    QDropEvent,
+    QIcon,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -35,7 +42,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import __version__
+from app import __version__, recent
+from app.analysis.comparison import Recording
 from app.analysis.events import Event, EventKind, marker_events
 from app.core.models import ImportDocument
 from app.export.csv_export import ExportError, export_csv, export_events
@@ -49,6 +57,7 @@ from app.ui.import_several import Accepted, ImportSeveral
 from app.ui.log_information import information, scope
 from app.ui.measurements import numeric_table, states_table
 from app.ui.pdf_report import Report, calculations_table, save_report
+from app.ui.picture import save_picture
 from app.ui.profile_dialog import ProfileDialog
 from app.ui.tables import TableView, diagnostics_table
 from app.workfile import (
@@ -80,6 +89,9 @@ _ROOT = _GUIDE.parents[1]
 _LICENCES = _ROOT / ("licenses" if getattr(sys, "frozen", False) else "release/licenses")
 # More lines than this could make a message higher than the screen.
 _MAX_LISTED = 12
+# How many of the files that were opened last fit on the first page, and how wide a name or folder is.
+_RECENT_ON_PAGE = 5
+_RECENT_WIDTH = 320
 _showing_error = False
 
 
@@ -111,6 +123,9 @@ class _Cancelled(Exception):
 
 
 class MainWindow(QMainWindow):
+    # Files to open once the click or drop is over, because opening may ask questions.
+    _chosen = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
         # Every open log. One of them is shown.
@@ -125,6 +140,8 @@ class MainWindow(QMainWindow):
         self._folder = _VCDS_LOGS if _VCDS_LOGS.is_dir() else Path.home()
         self.setWindowTitle(_TITLE)
         self.resize(1400, 860)
+        self.setAcceptDrops(True)
+        self._chosen.connect(self._open_chosen, Qt.ConnectionType.QueuedConnection)
 
         self._build_menu()
         self.information = QFormLayout()
@@ -183,12 +200,17 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._start_page())
         self.pages.addWidget(self.workspace)
         self.setCentralWidget(self.pages)
+        self._show_recent()
         self._refresh_actions()
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
         self.open_action = file_menu.addAction("&Open logs...", self.choose_files)
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.recent_menu = file_menu.addMenu("Open &recent")
+        self.recent_menu.triggered.connect(self._recent_chosen)
+        # Another window of the program may have changed the list.
+        file_menu.aboutToShow.connect(self._show_recent)
         file_menu.addSeparator()
         self.open_work_action = file_menu.addAction("Open &work...", self.choose_work)
         self.open_work_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
@@ -232,6 +254,8 @@ class MainWindow(QMainWindow):
         export_menu.addSeparator()
         self.report_action = export_menu.addAction("&Report as PDF...", self.export_report)
         self.report_action.setShortcut(QKeySequence.StandardKey.Print)
+        self.picture_action = export_menu.addAction("&Graph as picture...", self.export_picture)
+        self.picture_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
         help_menu = self.menuBar().addMenu("&Help")
         guide_action = help_menu.addAction("&User guide", self.show_guide)
         guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
@@ -241,8 +265,8 @@ class MainWindow(QMainWindow):
     def _start_page(self) -> QWidget:
         page = QWidget()
         text = QLabel(
-            "Open a VCDS log to see its channels, or several to compare them. "
-            "Logs are only read, never changed."
+            "Open a VCDS log to see its channels, or several to compare them. You can also drag "
+            "them here. Logs are only read, never changed."
         )
         button = QPushButton("Open logs...")
         button.clicked.connect(self.choose_files)
@@ -253,8 +277,96 @@ class MainWindow(QMainWindow):
         layout.addWidget(text, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(work_button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.recent_list = QVBoxLayout()
+        layout.addSpacing(16)
+        layout.addLayout(self.recent_list)
         layout.addStretch()
         return page
+
+    # Files opened last
+
+    def _show_recent(self) -> None:
+        """Show the list in the menu and on the first page."""
+        self._recent = entries = recent.recent()
+        for action in self.recent_menu.actions():
+            # Not deleted at once, because it may be the one that was just chosen.
+            self.recent_menu.removeAction(action)
+            action.deleteLater()
+        self.recent_menu.setEnabled(bool(entries))
+        while item := self.recent_list.takeAt(0):
+            item.widget().hide()
+            item.widget().deleteLater()
+        if entries:
+            title = QLabel("Opened last:")
+            self.recent_list.addWidget(title, alignment=Qt.AlignmentFlag.AlignHCenter)
+        for number, entry in enumerate(entries, start=1):
+            text = self._recent_text(entry)
+            action = self.recent_menu.addAction(f"&{number}  {text}")
+            action.setData(number)
+            if number <= _RECENT_ON_PAGE:
+                button = QPushButton(text)
+                button.setFlat(True)
+                button.setToolTip("\n".join(map(str, entry)))
+                # A lambda with `self` in it would keep the window alive, and deleting the button
+                # would then delete the window in the middle of it.
+                button.clicked.connect(action.trigger)
+                self.recent_list.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction("&Clear list")
+
+    def _recent_chosen(self, action: QAction) -> None:
+        if number := action.data():
+            self._chosen.emit(self._recent[number - 1])
+        else:
+            self._forget_recent()
+
+    def _recent_text(self, entry: recent.Entry) -> str:
+        name, folder = (
+            self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, _RECENT_WIDTH)
+            for text in (entry[0].name, str(entry[0].parent))
+        )
+        more = f" and {len(entry) - 1} more" if len(entry) > 1 else ""
+        text = f"{name}{more}  ({folder})"
+        # A single & would mark a shortcut key.
+        return text.replace("&", "&&")
+
+    def _remember(self, paths: Sequence[Path]) -> None:
+        recent.remember(paths)
+        self._show_recent()
+
+    def _forget_recent(self) -> None:
+        try:
+            recent.forget_all()
+        except OSError as error:
+            self._say(f"The list was not cleared.\n\n{error}")
+        self._show_recent()
+
+    # Files dragged to the window
+
+    @staticmethod
+    def _dropped(data: QMimeData) -> list[Path]:
+        return [Path(u.toLocalFile()) for u in data.urls() if u.isLocalFile()]
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        # Only copying is offered: after a move, Windows would delete the original log.
+        if (
+            self._dropped(event.mimeData())
+            and event.possibleActions() & Qt.DropAction.CopyAction
+            and not QApplication.activeModalWidget()
+        ):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        paths = sorted(self._dropped(event.mimeData()), key=lambda p: p.name.casefold())
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        # The folder window waits until this returns.
+        self._chosen.emit(paths)
+
+    def _open_chosen(self, paths: Sequence[Path]) -> None:
+        self.activateWindow()
+        self.open_paths(paths)
 
     def choose_files(self) -> None:
         if paths := self._ask_logs("Open logs (hold Ctrl to choose several)"):
@@ -291,10 +403,14 @@ class MainWindow(QMainWindow):
         if len(paths) == 1 and paths[0].suffix.lower() == SUFFIX:
             self.open_work(paths[0])
             return
+        if any(p.suffix.lower() == SUFFIX for p in paths):
+            self._say("Open a saved work alone, without other files.")
+            return
         accepted = self._check(paths, MAX_LOGS, options)
         if not accepted or not self._may_discard():
             return
         self._start([_OpenLog(*log) for log in accepted])
+        self._remember([document.path for document, _ in accepted])
         if len(accepted) > 1:
             self.compare_open_logs()
 
@@ -533,6 +649,7 @@ class MainWindow(QMainWindow):
         self._work_path, self._incomplete = target, None
         self._saved = self._effort()
         self._show_title()
+        self._remember([target])
         for window in (self, *(c.window for c in self._comparisons if c.window)):
             window.statusBar().showMessage(f"Saved the work to {target}", 10_000)
         return True
@@ -579,6 +696,7 @@ class MainWindow(QMainWindow):
                     for p in restore(log.document, saved.work).problems
                 ]
         # Another log is shown if the one that was shown is left out.
+        self._remember([path])
         shown = next((i for i, (o, _) in enumerate(opened) if o is work.open[work.shown]), 0)
         self._start([log for _, log in opened], shown)
         for saved in work.comparisons:
@@ -737,6 +855,7 @@ class MainWindow(QMainWindow):
         self.close_action.setEnabled(self.document is not None)
         self.export_action.setEnabled(bool(self.graph.series))
         self.report_action.setEnabled(bool(self.graph.series))
+        self.picture_action.setEnabled(bool(self.graph.panels))
         self.export_events_action.setEnabled(bool(self.events.shown))
         self.calculate_action.setEnabled(self.document is not None)
         self.profile_action.setEnabled(bool(self.document and self.document.channels))
@@ -957,6 +1076,21 @@ class MainWindow(QMainWindow):
             f"{len(self.events.shown)} event(s)",
             document.path.with_name(document.path.stem + "_report.pdf"),
             [document.path],
+        )
+        if message:
+            self.statusBar().showMessage(message, 10_000)
+
+    def export_picture(self) -> None:
+        """Save the graphs as they are shown now."""
+        if not self.document or not self.graph.panels:
+            return
+        path = self.document.path
+        message = save_picture(
+            self,
+            self.graph,
+            Recording(self.document, self.graph.timeline.segment).title,
+            path.with_name(path.stem + "_graph.png"),
+            [path],
         )
         if message:
             self.statusBar().showMessage(message, 10_000)

@@ -44,6 +44,15 @@ class Recording:
     def controller(self) -> str | None:
         return self.segment.context.part_number
 
+    @property
+    def title(self) -> str:
+        parts = [self.document.filename]
+        if len(self.document.segments) > 1:
+            parts.append(f"segment {self.segment.id}")
+        if when := self.segment.context.recorded_at:
+            parts.append(f"recorded {when}")
+        return ", ".join(parts)
+
     def is_same(self, other: Recording) -> bool:
         return (
             self.document.sha256 == other.document.sha256 and self.segment.id == other.segment.id

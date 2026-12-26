@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QColor,
     QFont,
+    QFontMetricsF,
     QImage,
     QPageLayout,
     QPageSize,
@@ -44,7 +45,7 @@ from PySide6.QtWidgets import (
 
 from app import __version__
 from app.analysis.graph_data import Series
-from app.export.csv_export import ExportError
+from app.export.csv_export import ExportError, refuse_original
 from app.ui.channel_explorer import plain_label
 from app.ui.plot_area import Panel
 from app.ui.tables import TableData
@@ -53,7 +54,8 @@ from app.ui.tables import TableData
 _RESOLUTION = 96
 _MARGIN_MM = 12
 _FOOTER = 24
-_LEGEND = 22
+_LEGEND_ROW = 22
+_LEGEND_FONT = "Segoe UI", 9
 _GRAPH = QTextFormat.ObjectTypes.UserObject + 1
 _PANEL = QTextFormat.Property.UserProperty + 1
 # More rows than this belong in a CSV file.
@@ -94,8 +96,7 @@ def calculations_table(series: Sequence[Series]) -> TableData:
 
 def write_report(target: Path, report: Report, originals: Sequence[Path]) -> int:
     """Write the PDF and return its number of pages. The original logs are never overwritten."""
-    if target.exists() and any(p.exists() and target.samefile(p) for p in originals):
-        raise ExportError("The original log is never overwritten. Choose another file name.")
+    refuse_original(target, originals)
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     writer = QPdfWriter(buffer)
@@ -145,13 +146,18 @@ def write_report(target: Path, report: Report, originals: Sequence[Path]) -> int
     return pages
 
 
+def paper(width: int, height: int) -> QImage:
+    """A white picture. Its layout does not depend on the screen of this computer."""
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.setDotsPerMeterX(round(_RESOLUTION / 0.0254))
+    image.setDotsPerMeterY(round(_RESOLUTION / 0.0254))
+    image.fill(Qt.GlobalColor.white)
+    return image
+
+
 def build_document(report: Report, area: QSizeF) -> QTextDocument:
     document = QTextDocument()
-    # The layout must not depend on the screen of this computer.
-    device = QImage(1, 1, QImage.Format.Format_RGB32)
-    device.setDotsPerMeterX(round(_RESOLUTION / 0.0254))
-    device.setDotsPerMeterY(round(_RESOLUTION / 0.0254))
-    document.documentLayout().setPaintDevice(device)
+    document.documentLayout().setPaintDevice(paper(1, 1))
     document.setUseDesignMetrics(True)
     document.setDocumentMargin(0)
     document.setDefaultFont(QFont("Segoe UI", 9))
@@ -248,7 +254,9 @@ class _GraphDrawer(QPyTextObject):
 
     def intrinsicSize(self, document: QTextDocument, _position: int, fmt: QTextFormat) -> QSizeF:
         panel = self.panels[fmt.property(_PANEL)]
-        return QSizeF(document.pageSize().width(), _LEGEND + panel.plot.height() + 6)
+        width = document.pageSize().width()
+        legend = legend_height(width, panel)
+        return QSizeF(width, legend + panel.plot.height() + 6)
 
     def drawObject(
         self,
@@ -263,26 +271,40 @@ class _GraphDrawer(QPyTextObject):
             return
         panel = self.panels[fmt.property(_PANEL)]
         painter.save()
-        _draw_legend(painter, QRectF(rect.left(), rect.top(), rect.width(), _LEGEND), panel)
+        height = draw_legend(painter, rect, panel)
         size = QSizeF(panel.plot.size())
-        panel.draw(painter, QRectF(rect.topLeft(), size).translated(0, _LEGEND))
+        panel.draw(painter, QRectF(rect.topLeft(), size).translated(0, height))
         painter.restore()
 
 
-def _draw_legend(painter: QPainter, rect: QRectF, panel: Panel) -> None:
-    painter.setFont(QFont("Segoe UI", 9))
-    metrics = painter.fontMetrics()
-    room = rect.width() / len(panel.members) - 40
-    x = rect.left() + 4
+def _legend(width: float, panel: Panel) -> list[tuple[str, str, float, float, int]]:
+    """Name, colour, left edge, width and row of each channel. Names are cut only if they must be."""
+    metrics = QFontMetricsF(QFont(*_LEGEND_FONT), paper(1, 1))
+    places, x, row = [], 4.0, 0
     for series, colour in panel.members:
-        painter.fillRect(QRectF(x, rect.center().y() - 2, 14, 4), QColor(colour))
-        name = metrics.elidedText(series.name, Qt.TextElideMode.ElideRight, int(room))
-        width = metrics.horizontalAdvance(name) + 4
+        name = metrics.elidedText(series.name, Qt.TextElideMode.ElideRight, width - 40)
+        used = metrics.horizontalAdvance(name) + 4
+        if x > 4 and x + 20 + used > width:
+            x, row = 4.0, row + 1
+        places.append((name, colour, x, used, row))
+        x += used + 40
+    return places
+
+
+def legend_height(width: float, panel: Panel) -> float:
+    return _LEGEND_ROW * (_legend(width, panel)[-1][-1] + 1)
+
+
+def draw_legend(painter: QPainter, rect: QRectF, panel: Panel) -> float:
+    """Draw the names of the channels at the top of `rect` and return the height that they took."""
+    painter.setFont(QFont(*_LEGEND_FONT))
+    for name, colour, x, width, row in _legend(rect.width(), panel):
+        line = QRectF(rect.left() + x, rect.top() + row * _LEGEND_ROW, 14, _LEGEND_ROW)
+        painter.fillRect(QRectF(line.left(), line.center().y() - 2, 14, 4), QColor(colour))
         painter.setPen(Qt.GlobalColor.black)
-        painter.drawText(
-            QRectF(x + 20, rect.top(), width, rect.height()), Qt.AlignmentFlag.AlignVCenter, name
-        )
-        x += width + 40
+        text = QRectF(line.left() + 20, line.top(), width, _LEGEND_ROW)
+        painter.drawText(text, Qt.AlignmentFlag.AlignVCenter, name)
+    return legend_height(rect.width(), panel)
 
 
 def _table(data: TableData) -> str:

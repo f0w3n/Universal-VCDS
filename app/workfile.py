@@ -209,7 +209,11 @@ def write_work(target: Path, work: Work) -> None:
     if target.suffix.lower() != SUFFIX:
         raise WorkFileError(f"The name of a work file must end in {SUFFIX}.")
     content = {"program": _PROGRAM, "version": _VERSION, "saved_by": __version__, **asdict(work)}
-    text = json.dumps(content, ensure_ascii=False, indent=1, allow_nan=False)
+    replace_file(target, json.dumps(content, ensure_ascii=False, indent=1, allow_nan=False))
+
+
+def replace_file(target: Path, text: str) -> None:
+    """Write the text so that a failure leaves an earlier file as it was."""
     unfinished = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
         with unfinished.open("x", encoding="utf-8") as file:

@@ -14,6 +14,7 @@ because the program unpacks itself to the temporary folder, which it empties whe
 
 The program is not digitally signed, so Windows may warn about it the first time. **Smart App
 Control** in Windows 11 can block it completely. To remove the program, delete the file.
+The list of recent files is in `%LOCALAPPDATA%\Universal VCDS`, which can be deleted too.
 
 If it does not start, write down the exact message and the Windows version (Windows + R, `winver`).
 "Failed to load Python DLL" can mean that Windows is too old.
@@ -79,6 +80,7 @@ to replace Qt with their own build, which the LGPL allows.
 | `app/ui/` | main window, import preview, channel explorer, graphs, tables |
 | `app/report.py` | command-line report and wording shared with the window |
 | `app/workfile.py` | saves the user's work to a `.uvcds` file and restores it |
+| `app/recent.py` | list of the files that were opened last |
 | `main.py` | starts the window or prints the report |
 | `release/` | Windows build, package check and third-party licences |
 | `tools/make_icon.py` | draws the program icon |
