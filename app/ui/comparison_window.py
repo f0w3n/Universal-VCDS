@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from app.analysis.calculations import Alignment, CalculationError
 from app.analysis.comparison import (
+    MAX_LOGS,
     Candidate,
     Match,
     Recording,
@@ -44,9 +45,7 @@ from app.ui.number_box import NumberBox
 from app.ui.pdf_report import Report, calculations_table, save_report
 from app.ui.plot_area import Panel, PlotArea, Theme
 from app.ui.tables import TableData, TableView
-
-# One for each colour that can be told apart in a graph.
-MAX_LOGS = 8
+from app.workfile import ComparisonWork, SavedMatch
 
 _ALIGNMENTS = {
     Alignment.NEAREST: "nearest sample",
@@ -322,6 +321,41 @@ class MatchList(QTreeWidget):
             if row.is_ticked
         ]
 
+    def saved(self) -> tuple[SavedMatch, ...]:
+        return tuple(
+            SavedMatch(
+                row.first[1].id,
+                tuple(
+                    c.channel.id if (c := row.chosen(i)) else None for i in range(len(row.boxes))
+                ),
+                row.is_ticked,
+            )
+            for row in self._rows
+        )
+
+    def restore(self, matches: Sequence[SavedMatch], wanted: frozenset[str]) -> list[str]:
+        """Choose the saved channels again and return what is missing.
+
+        Channels in `wanted` are ticked too, if they are compared with something.
+        """
+        problems = []
+        rows = {row.first[1].id: row for row in self._rows}
+        self.blockSignals(True)
+        for match in matches:
+            if (row := rows.get(match.channel)) is None:
+                problems.append("A compared channel of log 1 is missing")
+                continue
+            for box, found, chosen in zip(row.boxes, row.found, match.chosen, strict=True):
+                ids = [None, *(c.channel.id for c in found)]
+                if chosen not in ids:
+                    problems.append(f"A channel compared with {row.item.text(0)} is missing")
+                box.setCurrentIndex(ids.index(chosen) if chosen in ids else 0)
+            self._show_match(row)
+            on = row.is_used and (match.ticked or match.channel in wanted)
+            row.item.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        self.blockSignals(False)
+        return problems
+
     def table(self) -> TableData:
         """The compared channels and why they belong together."""
         last = self.columnCount() - 1
@@ -344,6 +378,9 @@ def _name(recording: Recording, stream, channel) -> str:
 
 
 class ComparisonWindow(QMainWindow):
+    save_requested = Signal()
+    closed = Signal()
+
     def __init__(
         self,
         documents: Sequence[ImportDocument],
@@ -361,6 +398,10 @@ class ComparisonWindow(QMainWindow):
         self.resize(1300, 800)
         self._ticked = ticked
         self._shifts = [0.0] * len(documents)
+        file_menu = self.menuBar().addMenu("&File")
+        self.save_action = file_menu.addAction("&Save work", self.save_requested.emit)
+        self.save_action.setShortcut(QKeySequence.StandardKey.Save)
+        file_menu.addAction("&Close", self.close)
         export_menu = self.menuBar().addMenu("&Export")
         self.report_action = export_menu.addAction("&Report as PDF...", self.export_report)
         self.report_action.setShortcut(QKeySequence.StandardKey.Print)
@@ -451,6 +492,51 @@ class ComparisonWindow(QMainWindow):
         self._shifts = [0.0] * len(self.log_boxes)
         self._show_shift()
         self.matches.show_recordings(self.recordings, self._ticked)
+
+    def work(self) -> ComparisonWork:
+        """Everything that `restore` needs to show the comparison like this again."""
+        return ComparisonWork(
+            tuple(r.segment.id for r in self.recordings),
+            self.matches.saved(),
+            tuple(self._shifts),
+            self.difference_box.isChecked(),
+            self.alignment_box.currentData().name,
+            self.separate_box.isChecked(),
+            self.view.selection,
+            self.view.view,
+        )
+
+    def restore(self, work: ComparisonWork) -> list[str]:
+        """Continue a saved comparison of the same logs. Returns what could not be restored."""
+        for box, segment in zip(self.log_boxes, work.segments, strict=True):
+            ids = [box.itemData(i).segment.id for i in range(box.count())]
+            if segment not in ids:
+                return [f"Segment {segment} of {box.currentText()} is missing"]
+            box.setCurrentIndex(ids.index(segment))
+        controls = (self.difference_box, self.alignment_box, self.separate_box)
+        for item in controls:
+            item.blockSignals(True)
+        self.difference_box.setChecked(work.difference)
+        self.alignment_box.setEnabled(work.difference)
+        names = [a.name for a in _ALIGNMENTS]
+        self.alignment_box.setCurrentIndex(
+            names.index(work.alignment) if work.alignment in names else 0
+        )
+        self.separate_box.setChecked(work.separate)
+        for item in controls:
+            item.blockSignals(False)
+        self._show_recordings()
+        problems = self.matches.restore(work.matches, self._ticked)
+        self._shifts = list(work.shifts)
+        self._show_shift()
+        self._show_matches()
+        self.view.select(work.selection)
+        self.view.show_view(work.view)
+        return problems
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        super().closeEvent(event)
+        self.closed.emit()
 
     def _show_shift(self) -> None:
         self.shift_box.blockSignals(True)

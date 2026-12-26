@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from app.core.models import DecimalConvention, ImportDocument
 from app.core.validation import validate_segment
 from app.parsers.vcds.parser import parse
+
+
+@dataclass(frozen=True)
+class ImportOptions:
+    """None means automatic detection."""
+
+    encoding: str | None = None
+    delimiter: str | None = None
+    decimal: DecimalConvention | None = None
 
 
 def import_file(

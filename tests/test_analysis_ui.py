@@ -243,10 +243,23 @@ def test_unsaved_comments_are_not_lost_silently(window, monkeypatch, tmp_path):
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: ("", ""))
     window.close_log()
     assert window.document is not None
-    target = tmp_path / "events.csv"
+    target = tmp_path / "work.uvcds"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
     window.close_log()
     assert window.document is None
+    assert "important" in target.read_text(encoding="utf-8")
+
+
+def test_comments_saved_as_csv_are_not_asked_about(window, monkeypatch, tmp_path):
+    graph = show(window, "markers.csv", ["Engine Speed"])
+    graph.set_cursor(0.6)
+    write(monkeypatch, "important")
+    window.add_note()
+    target = tmp_path / "events.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
+    window.export_events()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: pytest.fail("asked"))
+    window.close_log()
     assert "important" in target.read_text(encoding="utf-8-sig")
 
 

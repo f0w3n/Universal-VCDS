@@ -13,6 +13,7 @@ from app.analysis.graph_data import Series, Timeline, build_series, timelines
 from app.core.models import ImportDocument
 from app.ui.channel_explorer import ChannelChoice
 from app.ui.plot_area import Panel, PlotArea, Theme
+from app.workfile import LogWork, saved_axis
 
 
 class GraphView(PlotArea):
@@ -75,6 +76,22 @@ class GraphView(PlotArea):
         self._events = events
         if self.panels:
             self._rebuild(keep_view=True)
+
+    def restore(self, work: LogWork) -> None:
+        """Show the ticked channels as they were shown when the work was saved."""
+        for index, timeline in enumerate(self._timelines):
+            if saved_axis(timeline) == work.axis:
+                self.axis_box.setCurrentIndex(index)
+        self._slots = dict(work.colours)
+        self.selection = (min(work.selection), max(work.selection)) if work.selection else None
+        self.cursor_x = None
+        self._rebuild()
+        self.show_view(work.view)
+
+    @property
+    def colours(self) -> dict[str, int]:
+        """The colour slot of each ticked channel that is drawn."""
+        return dict(self._slots)
 
     @property
     def ticked_ids(self) -> set[str]:

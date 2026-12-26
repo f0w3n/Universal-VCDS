@@ -78,6 +78,7 @@ to replace Qt with their own build, which the LGPL allows.
 | `app/export/` | CSV export |
 | `app/ui/` | main window, import preview, channel explorer, graphs, tables |
 | `app/report.py` | command-line report and wording shared with the window |
+| `app/workfile.py` | saves the user's work to a `.uvcds` file and restores it |
 | `main.py` | starts the window or prints the report |
 | `release/` | Windows build, package check and third-party licences |
 | `tools/make_icon.py` | draws the program icon |

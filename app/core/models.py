@@ -139,6 +139,21 @@ class TimeAxis:
 
 
 @dataclass(frozen=True)
+class Recipe:
+    """What is needed to calculate a channel again.
+
+    An input is the id of a recorded channel, or the recipe of a calculated one.
+    """
+
+    operation: str
+    a: str | Recipe
+    b: str | Recipe | None = None
+    # Only where the result depends on them.
+    alignment: str | None = None
+    window: float | None = None
+
+
+@dataclass(frozen=True)
 class Derivation:
     """How a calculated channel was made."""
 
@@ -146,6 +161,8 @@ class Derivation:
     inputs: tuple[str, ...]
     method: str
     notes: tuple[str, ...] = ()
+    # None if the channel cannot be an input or be saved, as in a comparison of logs.
+    recipe: Recipe | None = None
 
 
 @dataclass

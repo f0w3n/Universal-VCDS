@@ -26,8 +26,9 @@ It is an independent program, not made or endorsed by Ross-Tech.
    See **Compare logs** below.
 
 The main window shows one log at a time. Choose which one from the list above **Log information**.
-Changing the log removes its calculated channels and notes; the program asks first if you have written
-notes. **Analysis > Compare open logs** opens the comparison again, with the shown log as log 1.
+Each log keeps its own notes, calculated channels and ticks when you change to another. **Analysis >
+Compare open logs** compares them again, with the shown log as log 1. If you have closed a comparison of
+the same logs in the same order, it continues where you left it.
 
 ## Draw channels
 
@@ -91,9 +92,33 @@ The **Events** tab lists the markers of the log, your notes and the events you h
 - **Comment:** double-click an event in the list.
 - **Go to an event:** click it in the list.
 
-Notes and comments are not stored in the log. Save them with **Export > Shown events as CSV**. The
-program reminds you if you close a log with unsaved comments. A saved file cannot be opened again in the
-program.
+Notes and comments are not stored in the log. Save them with **File > Save work**, so that you can continue
+later. **Export > Shown events as CSV** makes a list for other programs, which cannot be opened here again.
+
+## Save your work and continue later
+
+**File > Save work** (Ctrl+S) saves everything you have done with the open logs into one file, whose name
+ends in `.uvcds`:
+
+- notes, comments and the events you have found
+- calculated channels
+- ticked channels, the X axis, the selected range and the zoom
+- comparisons, with the channels you chose and how far each log was moved
+
+Open it with **File > Open work** (Ctrl+Shift+O) or **Continue saved work** on the first page. You can also
+drag the file onto the program's icon.
+
+- **Keep the logs.** The file has no measurements, only the places of the logs. If a log has been moved,
+  the program asks where it is now. If you keep the logs and the work file together, you can move or copy
+  the whole folder.
+- A log must be exactly the same as when the work was saved. If it has changed, it is not used, because
+  the notes could be in the wrong places.
+- If something had to be left out, the program tells what, and suggests another name for the next save so
+  that the original file stays complete.
+- The program reminds you if you close with unsaved notes or comments. Once you have saved a work file,
+  it also reminds you about new events, calculated channels and changed comparisons. It does not ask about
+  ticks, ranges or zoom.
+- The file shows the folders of the logs and your notes to anyone you give it to.
 
 ## Compare logs
 
@@ -127,8 +152,8 @@ the report a heading and write your own comments in it.
 - The graphs are drawn on white and stay sharp when enlarged.
 - A table shows at most 300 rows. If there are more, the report says so. Use CSV for all of them.
 
-The report has the file name of the log but not its folder. Notes in a report cannot be opened again, so
-the program still reminds you to save them as CSV.
+The report has the file name of the log but not its folder. A report cannot be opened again in the program,
+so save your work too if you want to continue.
 
 ## Save to CSV
 

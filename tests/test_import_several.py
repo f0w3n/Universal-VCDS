@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 pytest.importorskip("pyqtgraph")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from app.core.models import DecimalConvention
 from app.ui.comparison_window import ComparisonWindow
@@ -18,7 +18,7 @@ from app.ui.import_preview import ImportOptions, ImportPreview
 from app.ui.import_several import ImportSeveral
 from conftest import fixture_path
 from test_comparison_window import drawn
-from test_ui import qt, window  # noqa: F401  (fixtures)
+from test_ui import choose, qt, window  # noqa: F401  (fixtures)
 
 LOGS = ["cluster_driving.CSV", "cluster_engine_start.CSV", "cluster_time_gap.CSV"]
 
@@ -106,15 +106,25 @@ def test_shown_log_can_be_switched(window, monkeypatch):
     assert [r.document.filename for r in comparison.recordings] == [LOGS[2], LOGS[0], LOGS[1]]
 
 
-def test_switching_asks_before_notes_are_lost(window, monkeypatch):
+def test_switching_keeps_the_notes_of_every_log(window, monkeypatch):
+    asked = []
+    buttons = QMessageBox.StandardButton
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: asked.append(a[2]) or buttons.Cancel)
     open_all(window, monkeypatch, LOGS)
-    window.events.unsaved = True
-    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Cancel)
-    window.log_box.setCurrentIndex(1)
+    window.graph.set_cursor(window.graph.series[0].x[3])
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *a: ("look here", True))
+    window.add_note()
     window.log_box.activated.emit(1)
-    assert window.document.filename == LOGS[0] and window.log_box.currentIndex() == 0
-    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Discard)
-    window.events.unsaved = False
+    assert window.document.filename == LOGS[1] and window.events.events == []
+    # The note of a log that is not shown must not be lost silently either.
+    window.close_log()
+    assert asked == ["Your notes and comments have not been saved. Save your work first?"]
+    assert window.document is not None
+    window.log_box.activated.emit(0)
+    assert [e.comment for e in window.events.events] == ["look here"]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: buttons.Discard)
+    window.close_log()
+    assert window.document is None
 
 
 def test_cancel_keeps_the_open_log(window, monkeypatch):
@@ -131,8 +141,17 @@ def test_settings_change_only_the_shown_log(window, monkeypatch):
     old = window.document
     monkeypatch.setattr(ImportPreview, "exec", lambda self: True)
     window.settings_action.trigger()
+    assert window.document is old  # nothing was changed
+
+    def change(preview):
+        choose(preview.encoding, "cp1250")
+        return True
+
+    monkeypatch.setattr(ImportPreview, "exec", change)
+    window.settings_action.trigger()
     assert window.document is not old and window.document.filename == LOGS[1]
-    assert [d.filename for d, _ in window._logs] == LOGS
+    assert [o.document.filename for o in window._logs] == LOGS
+    assert [o.options.encoding for o in window._logs] == [None, "cp1250", None]
 
 
 def test_open_log_is_compared_with_several(window, monkeypatch):

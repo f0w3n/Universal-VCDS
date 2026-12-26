@@ -100,11 +100,10 @@ class ChannelExplorer(QTreeWidget):
         self.setCurrentItem(leaf)
         leaf.setCheckState(0, Qt.CheckState.Checked)
 
-    def show_only(self, recorded: set[str], calculated: list[ChannelChoice]) -> None:
-        """Tick the channels with these ids, add and tick the calculated ones, untick the rest."""
-        for choice in calculated:
+    def show_only(self, wanted: set[str], added: list[ChannelChoice]) -> None:
+        """List the added calculated channels, then tick the wanted ids and untick the rest."""
+        for choice in added:
             self._add_leaf(choice)
-        wanted = recorded | {c.channel.id for c in calculated}
         first = None
         self.blockSignals(True)
         items = QTreeWidgetItemIterator(self)

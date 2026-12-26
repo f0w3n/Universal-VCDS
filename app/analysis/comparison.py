@@ -26,6 +26,9 @@ from app.core.models import (
     RecordingSegment,
 )
 
+# One for each colour that can be told apart in a graph.
+MAX_LOGS = 8
+
 
 @dataclass(frozen=True, eq=False)
 class Recording:

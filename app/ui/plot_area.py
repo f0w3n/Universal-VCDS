@@ -334,10 +334,8 @@ class PlotArea(QWidget):
     # Content
 
     def _rebuild(self, keep_view: bool = False) -> None:
-        view = self.panels[0].box.viewRange()[0] if keep_view and self.panels else None
         # When everything was visible, everything must stay visible.
-        if view and np.allclose(view, self._full_view(), rtol=0, atol=1e-6):
-            view = None
+        view = self.view if keep_view else None
         self.series = self._make_series()
         self.panels = self._make_panels(Theme.of(self))
         content = QWidget()
@@ -398,9 +396,8 @@ class PlotArea(QWidget):
         """What a reader who cannot see the window must know about the graphs."""
         notes = list(self.notes)
         if self.panels:
-            low, high = self.panels[0].box.viewRange()[0]
-            if not np.allclose((low, high), self._full_view(), rtol=0, atol=1e-6):
-                notes.append(f"The graphs show only {number(low)} to {number(high)}.")
+            if self.view:
+                notes.append("The graphs show only {} to {}.".format(*map(number, self.view)))
         if self.selection:
             notes.append("The tables cover the shaded range.")
         return notes
@@ -417,6 +414,19 @@ class PlotArea(QWidget):
         low, high = self._extent()
         margin = (high - low) * 0.02 or 1.0
         return low - margin, high + margin
+
+    @property
+    def view(self) -> tuple[float, float] | None:
+        """The visible part of the X axis, or None when everything is visible."""
+        if not self.panels:
+            return None
+        low, high = self.panels[0].box.viewRange()[0]
+        everything = np.allclose((low, high), self._full_view(), rtol=0, atol=1e-6)
+        return None if everything else (float(low), float(high))
+
+    def show_view(self, view: tuple[float, float] | None) -> None:
+        if view and self.panels:
+            self._set_view(*view)
 
     def _set_view(self, low: float, high: float) -> None:
         self._syncing = True

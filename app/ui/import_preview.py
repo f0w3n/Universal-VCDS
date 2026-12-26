@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core.import_service import import_file
+from app.core.import_service import ImportOptions, import_file
 from app.core.models import (
     ColumnRole,
     DecimalConvention,
@@ -32,15 +32,6 @@ from app.report import channel_identity, delimiter_name, first_values
 from app.ui.tables import TableData, TableView, diagnostics_table
 
 _ENCODINGS = ("utf-8", "cp1252", "cp1250", "cp1251", "utf-16-le", "utf-16-be")
-
-
-@dataclass(frozen=True)
-class ImportOptions:
-    """None means automatic detection."""
-
-    encoding: str | None = None
-    delimiter: str | None = None
-    decimal: DecimalConvention | None = None
 
 
 class ImportPreview(QDialog):

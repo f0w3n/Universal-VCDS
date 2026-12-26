@@ -11,8 +11,17 @@ from enum import Enum
 
 import numpy as np
 
-from app.analysis.graph_data import Series, clock_of
-from app.core.models import Channel, Derivation, MeasurementType, ParsedValue, ValueStatus
+from app.analysis.graph_data import Series, Timeline, build_series, clock_of
+from app.core.models import (
+    Channel,
+    Derivation,
+    MeasurementStream,
+    MeasurementType,
+    ParsedValue,
+    Recipe,
+    RecordingSegment,
+    ValueStatus,
+)
 from app.core.validation import summarise_intervals
 
 # These scales have no true zero, so 20 degrees is not "twice" 10 degrees.
@@ -92,8 +101,49 @@ def calculate(request: Calculation, channel_id: str) -> Channel:
         )
         inputs = (a.name,)
 
-    derivation = Derivation(operation.value, inputs, method, tuple(notes))
+    derivation = Derivation(operation.value, inputs, method, tuple(notes), _recipe(request))
     return calculated_channel(a, channel_id, label, unit, values, derivation)
+
+
+def _recipe(request: Calculation) -> Recipe:
+    def source(series: Series) -> str | Recipe:
+        made = series.channel.derivation
+        return made.recipe if made and made.recipe else series.channel.id
+
+    a, b = request.a, request.b if request.operation.needs_b else None
+    return Recipe(
+        request.operation.name,
+        source(a),
+        source(b) if b else None,
+        request.alignment.name if b and needs_alignment(a, b) else None,
+        request.window if request.operation is Operation.AVERAGE else None,
+    )
+
+
+def recalculate(
+    recipe: Recipe, segment: RecordingSegment, channel_id: str
+) -> tuple[MeasurementStream, Channel]:
+    """Make a channel again from the recorded values. The stream is that of channel A."""
+    timeline = Timeline(segment, None)
+
+    def series(source: str | Recipe) -> Series:
+        if isinstance(source, Recipe):
+            return build_series(timeline, *recalculate(source, segment, channel_id))
+        for stream in segment.streams:
+            for channel in stream.channels:
+                if channel.id == source:
+                    return build_series(timeline, stream, channel)
+        raise CalculationError(f"The log has no channel {source}.")
+
+    try:
+        operation = Operation[recipe.operation]
+        alignment = Alignment[recipe.alignment] if recipe.alignment else Alignment.NEAREST
+    except KeyError as error:
+        raise CalculationError(f"This version does not know the calculation {error}.") from None
+    a = series(recipe.a)
+    b = series(recipe.b) if recipe.b else None
+    request = Calculation(operation, a, b, alignment, recipe.window or 0.0)
+    return a.stream, calculate(request, channel_id)
 
 
 def calculated_channel(

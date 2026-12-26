@@ -11,3 +11,5 @@ dist/
 *.CSV
 !tests/fixtures/**/*.csv
 !tests/fixtures/**/*.CSV
+# Saved work shows the user's folders and notes.
+*.uvcds

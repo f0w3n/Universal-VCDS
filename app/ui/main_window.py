@@ -5,8 +5,10 @@ from __future__ import annotations
 import sys
 import traceback
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
+from uuid import uuid4
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence
@@ -42,13 +44,31 @@ from app.ui.channel_explorer import ChannelChoice, ChannelExplorer, ChannelPanel
 from app.ui.comparison_window import MAX_LOGS, ComparisonWindow, comparable
 from app.ui.events_panel import EventsPanel, FindEventsDialog, events_table
 from app.ui.graph_view import GraphView
-from app.ui.import_preview import ImportOptions, ImportPreview
+from app.ui.import_preview import ImportOptions, ImportPreview, read_log
 from app.ui.import_several import Accepted, ImportSeveral
 from app.ui.log_information import information, scope
 from app.ui.measurements import numeric_table, states_table
 from app.ui.pdf_report import Report, calculations_table, save_report
 from app.ui.profile_dialog import ProfileDialog
 from app.ui.tables import TableView, diagnostics_table
+from app.workfile import (
+    SUFFIX,
+    ComparisonWork,
+    LogWork,
+    OpenedLog,
+    SavedCalculation,
+    SavedLog,
+    Work,
+    WorkFileError,
+    is_same_log,
+    make_work,
+    possible_places,
+    read_work,
+    restore,
+    saved_axis,
+    saved_events,
+    write_work,
+)
 
 _TITLE = "Universal VCDS"
 # Where a standard VCDS installation saves its logs.
@@ -58,17 +78,50 @@ _GUIDE = Path(__file__).parents[2] / "docs" / "user_guide.md"
 _ROOT = _GUIDE.parents[1]
 # build.py puts the full set into the program. The source code has only the texts it needs to add.
 _LICENCES = _ROOT / ("licenses" if getattr(sys, "frozen", False) else "release/licenses")
+# More lines than this could make a message higher than the screen.
+_MAX_LISTED = 12
 _showing_error = False
+
+
+@dataclass(eq=False)
+class _OpenLog:
+    document: ImportDocument
+    options: ImportOptions
+    # What was done with the log when it was last shown. None if it has not been shown.
+    work: LogWork | None = None
+    # True while a comment exists only in the program's memory.
+    unsaved: bool = False
+
+
+@dataclass(eq=False)
+class _Comparison:
+    logs: list[OpenedLog]
+    # None once the user has closed it. The work stays, so that it can be continued.
+    window: ComparisonWindow | None = None
+    work: ComparisonWork | None = None
+
+    def update(self) -> ComparisonWork:
+        if self.window:
+            self.work = self.window.work()
+        return self.work
+
+
+class _Cancelled(Exception):
+    pass
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.document: ImportDocument | None = None
-        self._options = ImportOptions()
         # Every open log. One of them is shown.
-        self._logs: list[Accepted] = []
-        self._calculations = 0
+        self._logs: list[_OpenLog] = []
+        self._shown = 0
+        self._comparisons: list[_Comparison] = []
+        self._work_path: Path | None = None
+        # A work file that was not restored completely, so it must not be replaced by accident.
+        self._incomplete: Path | None = None
+        # The laborious part of the work as it is in the work file.
+        self._saved: tuple = ()
         self._folder = _VCDS_LOGS if _VCDS_LOGS.is_dir() else Path.home()
         self.setWindowTitle(_TITLE)
         self.resize(1400, 860)
@@ -136,6 +189,14 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         self.open_action = file_menu.addAction("&Open logs...", self.choose_files)
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
+        file_menu.addSeparator()
+        self.open_work_action = file_menu.addAction("Open &work...", self.choose_work)
+        self.open_work_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        self.save_action = file_menu.addAction("&Save work", self.save_work)
+        self.save_action.setShortcut(QKeySequence.StandardKey.Save)
+        self.save_as_action = file_menu.addAction("Save work &as...", self.save_work_as)
+        self.save_as_action.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        file_menu.addSeparator()
         self.settings_action = file_menu.addAction("&Import settings...", self.change_settings)
         self.close_action = file_menu.addAction("&Close", self.close_log)
         self.close_action.setShortcut(QKeySequence("Ctrl+W"))
@@ -181,14 +242,17 @@ class MainWindow(QMainWindow):
         page = QWidget()
         text = QLabel(
             "Open a VCDS log to see its channels, or several to compare them. "
-            "Files are only read, never changed."
+            "Logs are only read, never changed."
         )
         button = QPushButton("Open logs...")
         button.clicked.connect(self.choose_files)
+        work_button = QPushButton("Continue saved work...")
+        work_button.clicked.connect(self.choose_work)
         layout = QVBoxLayout(page)
         layout.addStretch()
         layout.addWidget(text, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(work_button, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
         return page
 
@@ -206,19 +270,31 @@ class MainWindow(QMainWindow):
         """Read the shown log again with other settings. Other open logs stay."""
         if not self.document:
             return
-        accepted = self._preview(self.document.path, self._options)
-        if accepted and self._may_discard_comments():
-            index = self.log_box.currentIndex()
-            self._logs[index] = accepted
-            self._show_log(index)
+        log = self._logs[self._shown]
+        accepted = self._preview(log.document.path, log.options)
+        if not accepted:
+            return
+        document, options = accepted
+        if options == log.options and document.sha256 == log.document.sha256:
+            return
+        if not self._may_discard():
+            return
+        self._keep_shown()
+        if any(log.work.effort):
+            # The notes and calculations of this log are now only in the work file.
+            self._incomplete, self._work_path = self._work_path or self._incomplete, None
+        self._logs[self._shown] = _OpenLog(document, options)
+        self._show_log(self._shown)
 
     def open_paths(self, paths: Sequence[Path], options: ImportOptions = ImportOptions()) -> None:
         """Check the files and show them if the user accepts. A cancel keeps the current logs."""
-        accepted = self._check(paths, MAX_LOGS, options)
-        if not accepted or not self._may_discard_comments():
+        if len(paths) == 1 and paths[0].suffix.lower() == SUFFIX:
+            self.open_work(paths[0])
             return
-        self._logs = accepted
-        self._show_log(0)
+        accepted = self._check(paths, MAX_LOGS, options)
+        if not accepted or not self._may_discard():
+            return
+        self._start([_OpenLog(*log) for log in accepted])
         if len(accepted) > 1:
             self.compare_open_logs()
 
@@ -260,54 +336,129 @@ class MainWindow(QMainWindow):
     def compare_with(self, paths: Sequence[Path]) -> None:
         """Open a window that compares the current log, as log 1, with other files."""
         if accepted := self._check(paths, MAX_LOGS - 1, first_number=2):
-            self._compare([self.document, *(document for document, _ in accepted)])
+            self._compare([self._shown_log, *accepted])
 
     def compare_open_logs(self) -> None:
         """Compare the shown log, as log 1, with the other open ones."""
-        others = [document for document, _ in self._logs if document is not self.document]
-        self._compare([self.document, *others])
+        others = [(o.document, o.options) for i, o in enumerate(self._logs) if i != self._shown]
+        self._compare([self._shown_log, *others])
 
-    def _compare(self, documents: list[ImportDocument]) -> None:
-        for document in documents:
+    @property
+    def _shown_log(self) -> OpenedLog:
+        log = self._logs[self._shown]
+        return log.document, log.options
+
+    def _compare(self, logs: list[OpenedLog]) -> None:
+        for document, _ in logs:
             if not comparable(document):
                 QMessageBox.information(
                     self, _TITLE, f"{document.filename} has no measurements to compare."
                 )
                 return
-        comparison = ComparisonWindow(documents, frozenset(self.graph.ticked_ids), self)
-        comparison.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        comparison.show()
+        wanted = [(d.sha256, o) for d, o in logs]
+        # A comparison of the same logs continues where the user closed it.
+        comparison = next(
+            (
+                c
+                for c in self._comparisons
+                if c.window is None and [(d.sha256, o) for d, o in c.logs] == wanted
+            ),
+            None,
+        )
+        if comparison is None:
+            comparison = _Comparison(logs)
+            self._comparisons.append(comparison)
+        problems = self._open_comparison(comparison, frozenset(self.graph.ticked_ids))
+        if problems:
+            self._say("Some of the earlier comparison could not be restored.", problems)
 
-    def _show_log(self, index: int) -> None:
-        self.show_document(*self._logs[index])
+    def _open_comparison(
+        self, comparison: _Comparison, ticked: frozenset[str] = frozenset()
+    ) -> list[str]:
+        """Show the window and return what could not be restored."""
+        window = ComparisonWindow([d for d, _ in comparison.logs], ticked, self)
+        problems = window.restore(comparison.work) if comparison.work else []
+        comparison.window = window
 
-    def _log_chosen(self, index: int) -> None:
-        shown = next(i for i, (d, _) in enumerate(self._logs) if d is self.document)
-        if index == shown:
-            return
-        if self._may_discard_comments():
-            self._show_log(index)
-        else:
-            self.log_box.setCurrentIndex(shown)
+        def closed() -> None:
+            comparison.update()
+            comparison.window = None
+
+        window.closed.connect(closed)
+        window.save_requested.connect(self.save_work)
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        window.show()
+        return problems
+
+    # Open logs
+
+    @property
+    def document(self) -> ImportDocument | None:
+        """The shown log."""
+        return self._logs[self._shown].document if self._logs else None
 
     def show_document(
         self, document: ImportDocument, options: ImportOptions = ImportOptions()
     ) -> None:
-        self.document = document
-        self._options = options
-        if not any(d is document for d, _ in self._logs):
-            self._logs = [(document, options)]
+        """Close the open logs and show this one."""
+        self._start([_OpenLog(document, options)])
+
+    def _start(self, logs: list[_OpenLog], shown: int = 0) -> None:
+        """Replace the open logs. Earlier comparisons stay on the screen but not in the work."""
+        for comparison in self._comparisons:
+            if comparison.window:
+                comparison.window.save_action.setEnabled(False)
+        self._comparisons = []
+        self._work_path = self._incomplete = None
+        self._logs = logs
+        if logs:
+            self._show_log(shown)
+
+    def _keep_shown(self) -> None:
+        """Remember what has been done with the shown log."""
+        log = self._logs[self._shown]
+        log.unsaved = self.events.unsaved
+        log.work = LogWork(
+            tuple(
+                SavedCalculation(c.channel.id, c.segment.id, c.channel.derivation.recipe)
+                for c in self.explorer.channels()
+                if c.channel.derivation
+            ),
+            saved_events(self.events.events),
+            tuple(c.channel.id for c in self.explorer.ticked_channels()),
+            tuple(self.graph.colours.items()),
+            saved_axis(self.graph.timeline),
+            self.graph.selection,
+            self.graph.view,
+        )
+
+    def _log_chosen(self, index: int) -> None:
+        if index != self._shown:
+            self._keep_shown()
+            self._show_log(index)
+
+    def _show_log(self, index: int) -> None:
+        self._shown = index
+        log = self._logs[index]
+        document = log.document
         self.log_box.clear()
-        self.log_box.addItems([d.filename for d, _ in self._logs])
-        self.log_box.setCurrentIndex([d is document for d, _ in self._logs].index(True))
+        self.log_box.addItems([o.document.filename for o in self._logs])
+        self.log_box.setCurrentIndex(index)
         self.log_box.setVisible(len(self._logs) > 1)
-        self.setWindowTitle(f"{document.filename} - {_TITLE}")
+        self._show_title()
         self._show_information(document)
         self.panel.clear()
-        self._calculations = 0
         self.graph.show_document(document)
         self.explorer.show_document(document)
-        self.events.reset(marker_events(document))
+        if log.work is None:
+            self.events.reset(marker_events(document))
+        else:
+            restored = restore(document, log.work)
+            added = [ChannelChoice(*place) for place in restored.calculated]
+            self.explorer.show_only(set(log.work.ticked), added)
+            self.events.reset(restored.events)
+            self.graph.restore(log.work)
+        self.events.unsaved = log.unsaved
 
         messages = diagnostics_table(document)
         self.messages.show_table(messages)
@@ -315,19 +466,215 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentWidget(self.workspace)
         self._refresh_actions()
 
+    def _show_title(self) -> None:
+        parts = [_TITLE]
+        if self.document:
+            work = f" ({self._work_path.name})" if self._work_path else ""
+            parts.insert(0, self.document.filename + work)
+        self.setWindowTitle(" - ".join(parts))
+
     def close_log(self) -> None:
-        if not self._may_discard_comments():
+        if not self._may_discard():
             return
-        self.document = None
-        self._options = ImportOptions()
-        self._logs = []
-        self.setWindowTitle(_TITLE)
+        self._start([])
+        self._show_title()
         self.explorer.clear()
         self.graph.clear()
         self.events.reset()
         self.panel.clear()
         self.pages.setCurrentIndex(0)
         self._refresh_actions()
+
+    # Work files
+
+    def save_work(self) -> bool:
+        """Save to the open work file, or ask for a name if there is none."""
+        if not self.document:
+            return False
+        return self._write_work(self._work_path) if self._work_path else self.save_work_as()
+
+    def save_work_as(self) -> bool:
+        if not self.document:
+            return False
+        first = self._logs[0].document.path
+        suggestion = self._work_path or first.with_name(first.stem + SUFFIX)
+        if self._incomplete:
+            suggestion = self._incomplete.with_name(f"{self._incomplete.stem}_2{SUFFIX}")
+        name, _ = QFileDialog.getSaveFileName(
+            self._front(), "Save work", str(suggestion), f"Universal VCDS work (*{SUFFIX})"
+        )
+        if not name:
+            return False
+        target = Path(name)
+        if target.suffix.lower() != SUFFIX:
+            # The file dialog has asked about replacing only the name that was typed.
+            target = target.with_name(target.name + SUFFIX)
+            if target.exists():
+                self._say(f"{target.name} already exists. The work was not saved.")
+                return False
+        return self._write_work(target)
+
+    def _write_work(self, target: Path) -> bool:
+        self._keep_shown()
+        work = make_work(
+            target.parent,
+            [((log.document, log.options), log.work) for log in self._logs],
+            self._shown,
+            [(c.logs, c.window is not None, c.update()) for c in self._comparisons],
+        )
+        try:
+            write_work(target, work)
+        except (WorkFileError, OSError) as error:
+            self._say(f"The work was not saved.\n\n{error}", icon=QMessageBox.Icon.Critical)
+            return False
+        for log in self._logs:
+            log.unsaved = False
+        self.events.unsaved = False
+        self._work_path, self._incomplete = target, None
+        self._saved = self._effort()
+        self._show_title()
+        for window in (self, *(c.window for c in self._comparisons if c.window)):
+            window.statusBar().showMessage(f"Saved the work to {target}", 10_000)
+        return True
+
+    def _effort(self) -> tuple:
+        """What would be laborious to do again. What is ticked or zoomed is not."""
+        self._keep_shown()
+        nothing = LogWork()
+        return (
+            *((log.work or nothing).effort for log in self._logs),
+            *(c.update().effort for c in self._comparisons),
+        )
+
+    def choose_work(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Open work", str(self._folder), f"Universal VCDS work (*{SUFFIX})"
+        )
+        if name:
+            self.open_work(Path(name))
+
+    def open_work(self, path: Path) -> None:
+        """Open the logs of a work file and continue where it was saved."""
+        if not self._may_discard():
+            return
+        try:
+            work = read_work(path)
+        except (WorkFileError, OSError) as error:
+            self._say(f"The work cannot be opened.\n\n{error}", icon=QMessageBox.Icon.Critical)
+            return
+        problems: list[str] = []
+        try:
+            found = self._find_logs(work, path.absolute().parent, problems)
+        except _Cancelled:
+            return
+        opened = [(o, _OpenLog(*found[o.log], o.work)) for o in work.open if o.log in found]
+        if not opened:
+            self._say("The work was not opened, because none of its logs is available.", problems)
+            return
+        self._folder = path.parent
+        for saved, log in opened:
+            if saved.work:
+                problems += [
+                    f"{log.document.filename}: {p}"
+                    for p in restore(log.document, saved.work).problems
+                ]
+        # Another log is shown if the one that was shown is left out.
+        shown = next((i for i, (o, _) in enumerate(opened) if o is work.open[work.shown]), 0)
+        self._start([log for _, log in opened], shown)
+        for saved in work.comparisons:
+            if not all(i in found for i in saved.logs):
+                names = ", ".join(work.logs[i].name for i in saved.logs)
+                problems.append(f"The comparison of {names} was left out")
+                continue
+            comparison = _Comparison([found[i] for i in saved.logs], work=saved.work)
+            self._comparisons.append(comparison)
+            if saved.is_open:
+                problems += [f"Comparison: {p}" for p in self._open_comparison(comparison)]
+        if problems:
+            self._incomplete = path
+            self._say(
+                f"The work was opened, but not completely. {path.name} has not been changed. "
+                "To keep it as it is, save the work under another name.",
+                problems,
+            )
+        else:
+            self._work_path = path
+        self._saved = self._effort()
+        self._show_title()
+
+    def _find_logs(self, work: Work, folder: Path, problems: list[str]) -> dict[int, OpenedLog]:
+        """The unchanged logs by their number. Adds to `problems` those that are left out."""
+        found: dict[int, OpenedLog] = {}
+        folders: list[Path] = []
+        for number, saved in enumerate(work.logs):
+            places = possible_places(saved, folder, folders)
+            path = next((p for p in places if is_same_log(saved, p)), None)
+            if path is None:
+                path = self._locate(saved, any(p.is_file() for p in places))
+                if path is None:
+                    problems.append(f"{saved.name} was left out")
+                    continue
+                folders.append(path.parent)
+            try:
+                document = read_log(path, saved.options)
+            except OSError as error:
+                problems.append(f"{saved.name} cannot be read: {error}")
+                continue
+            if document.sha256 != saved.sha256 or document.needs_decision or not document.channels:
+                problems.append(f"{saved.name} can no longer be read in the same way")
+                continue
+            found[number] = (document, saved.options)
+        return found
+
+    def _locate(self, log: SavedLog, changed: bool) -> Path | None:
+        """Ask where a log is now. None leaves it out."""
+        why = (
+            "has changed since the work was saved, so the notes may no longer be in the right places."
+            if changed
+            else "is not where it was when the work was saved."
+        )
+        while True:
+            box = QMessageBox(QMessageBox.Icon.Question, _TITLE, "", parent=self)
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setText(f"{log.name} {why}\n\n{log.path}")
+            find = box.addButton("Find the log...", QMessageBox.ButtonRole.AcceptRole)
+            leave = box.addButton("Leave it out", QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            answer = box.clickedButton()
+            box.deleteLater()
+            if answer is leave:
+                return None
+            if answer is not find:
+                raise _Cancelled
+            name, _ = QFileDialog.getOpenFileName(
+                self, f"Find {log.name}", str(self._folder), "CSV logs (*.csv);;All files (*)"
+            )
+            if name:
+                self._folder = Path(name).parent
+                if is_same_log(log, Path(name)):
+                    return Path(name)
+                why = f"is not the same as {Path(name).name}, which has different contents."
+
+    def _front(self) -> QWidget:
+        """The window that a question belongs to: the comparison, if it asked for saving."""
+        active = QApplication.activeWindow()
+        return active if isinstance(active, ComparisonWindow) else self
+
+    def _say(
+        self,
+        text: str,
+        details: Sequence[str] = (),
+        icon: QMessageBox.Icon = QMessageBox.Icon.Information,
+    ) -> None:
+        shown = list(details[:_MAX_LISTED])
+        if more := len(details) - len(shown):
+            shown.append(f"and {more} more")
+        box = QMessageBox(icon, _TITLE, "", parent=self._front())
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("\n".join([text, *([""] if shown else []), *(f"- {d}" for d in shown)]))
+        box.exec()
+        box.deleteLater()
 
     def show_guide(self) -> None:
         dialog = QDialog(self)
@@ -384,6 +731,8 @@ class MainWindow(QMainWindow):
         dialog.deleteLater()
 
     def _refresh_actions(self) -> None:
+        self.save_action.setEnabled(self.document is not None)
+        self.save_as_action.setEnabled(self.document is not None)
         self.settings_action.setEnabled(self.document is not None)
         self.close_action.setEnabled(self.document is not None)
         self.export_action.setEnabled(bool(self.graph.series))
@@ -438,9 +787,10 @@ class MainWindow(QMainWindow):
             )
         dialog.deleteLater()
 
-    def _new_id(self) -> str:
-        self._calculations += 1
-        return f"calculated{self._calculations}"
+    @staticmethod
+    def _new_id() -> str:
+        """Never used before, not even in a saved work."""
+        return f"calculated-{uuid4().hex[:12]}"
 
     def use_profile(self) -> None:
         """Show the channels of a profile's tool, and only them."""
@@ -464,6 +814,7 @@ class MainWindow(QMainWindow):
                 if place.channel.derivation in before:
                     shown.add(before[place.channel.derivation])
                 else:
+                    shown.add(place.channel.id)
                     added.append(ChannelChoice(segment, place.stream, place.channel))
             self.explorer.show_only(shown, added)
             self.views.setCurrentWidget(self.graph)
@@ -513,24 +864,27 @@ class MainWindow(QMainWindow):
             note = Event(EventKind.NOTE, segment, index, series.stream, comment=text.strip())
             self.events.add([note])
 
-    def _may_discard_comments(self) -> bool:
-        """Offer to save comments that would otherwise be lost. False cancels the action."""
-        if not self.events.unsaved:
+    def _may_discard(self) -> bool:
+        """Offer to save work that would otherwise be lost. False cancels the action."""
+        if not self._logs:
             return True
+        if self._work_path:
+            if self._effort() == self._saved:
+                return True
+            text = f"Save the changes to {self._work_path.name} first?"
+        else:
+            self._keep_shown()
+            if not any(log.unsaved for log in self._logs):
+                return True
+            text = "Your notes and comments have not been saved. Save your work first?"
         buttons = QMessageBox.StandardButton
         answer = QMessageBox.question(
-            self,
-            _TITLE,
-            "Your notes and comments have not been saved. Save them as CSV first?",
-            buttons.Save | buttons.Discard | buttons.Cancel,
+            self, _TITLE, text, buttons.Save | buttons.Discard | buttons.Cancel
         )
-        if answer == buttons.Save:
-            self._save_events(self.events.events)
-            return not self.events.unsaved
-        return answer == buttons.Discard
+        return self.save_work() if answer == buttons.Save else answer == buttons.Discard
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._may_discard_comments():
+        if self._may_discard():
             super().closeEvent(event)
         else:
             event.ignore()
