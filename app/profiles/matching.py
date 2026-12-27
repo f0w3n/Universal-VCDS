@@ -87,11 +87,14 @@ _ABBREVIATIONS = {
 # VAG component codes, such as G62 for the coolant temperature sensor. B and S are not among them:
 # "B2-S1" means bank 2, sensor 1.
 _CODE = re.compile(r"[ac-rt-z]\d{1,3}")
+# Older controllers have the normal range in the name: "Coolant temp 80-110°C".
+_NORMAL_RANGE = re.compile(r"\s(\d{2,}-\d{2,}\s*(°c)?|°c)$")
 
 
 def plain_name(label: str) -> str:
-    """Lower-case words without punctuation, component codes and common abbreviations."""
-    words = [w for w in re.split(r"[\W_]+", label.lower()) if w and not _CODE.fullmatch(w)]
+    """Lower-case words without punctuation, component codes, abbreviations and normal range."""
+    text = _NORMAL_RANGE.sub("", label.lower().strip())
+    words = [w for w in re.split(r"[\W_]+", text) if w and not _CODE.fullmatch(w)]
     text = " ".join(_ABBREVIATIONS.get(w, w) for w in words)
     return re.sub(r"\b(specified|actual) value\b", r"\1", text)
 

@@ -79,7 +79,8 @@ boost with their difference.
 3. Choose **Show**. The graph then shows only the channels of the tool.
 
 VCDS uses many names for the same measurement, so a channel may exist even if it is not recognised. Only
-the instrument cluster has been tried with real logs. Check the suggestions carefully with others.
+the instrument cluster and the boost and temperatures of an engine have been tried with real logs. Check
+the suggestions carefully with others.
 
 ## Calculate a new channel
 

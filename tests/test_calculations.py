@@ -211,3 +211,17 @@ def test_export_uses_the_decimal_separator_of_the_log(load, tmp_path):
     lines = target.read_text(encoding="utf-8-sig").splitlines()
     assert "(calculated)" in lines[0]
     assert lines[1].endswith(";1,5")
+
+
+def test_export_uses_the_decimal_separator_of_the_segment(load, tmp_path):
+    document = load("mixed_decimal_segments.csv")
+    pressures = [s for s in all_series(document) if s.name.startswith("Pressure")]
+    lines = []
+    for number, a in enumerate(pressures):
+        channel = run(Operation.AVERAGE, a, window=0.7)
+        channel.values[0] = ParsedValue("1.5", ValueStatus.NUMERIC, 1.5)
+        target = tmp_path / f"{number}.csv"
+        export_csv(target, document, [build_series(a.timeline, a.stream, channel)])
+        lines.append(target.read_text(encoding="utf-8-sig").splitlines()[1])
+    first, second = lines
+    assert first.endswith(',"1,5"') and second.endswith(",1.5")

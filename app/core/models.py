@@ -27,6 +27,8 @@ class DecimalConvention(Enum):
     COMMA = "comma"
     NONE = "none (no decimal values found)"
     AMBIGUOUS = "ambiguous"
+    # Of a whole file only. Each segment then has its own.
+    BY_SEGMENT = "different in each segment"
 
 
 class ColumnRole(Enum):
@@ -249,6 +251,7 @@ class RecordingSegment:
     streams: list[MeasurementStream]
     markers: list[MarkerEvent]
     diagnostics: list[ImportDiagnostic] = field(default_factory=list)
+    decimal: DecimalConvention = DecimalConvention.NONE
 
     @property
     def channels(self) -> list[Channel]:

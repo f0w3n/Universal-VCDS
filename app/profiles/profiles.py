@@ -39,8 +39,11 @@ OUTSIDE = Role(
     ("(ambient|outside)( air)? temperature", "außentemperature?"),
 )
 
-BOOST = Role("Boost, actual", _PRESSURE, ("(boost pressure|ladedruck) actual",))
-BOOST_WANTED = Role("Boost, specified", _PRESSURE, ("(boost pressure|ladedruck) specified",))
+BOOST = Role("Boost, actual", _PRESSURE, ("(boost pressure|ladedruck) actual", "actual intake pressure"))
+BOOST_WANTED = Role(
+    "Boost, specified", _PRESSURE,
+    ("(boost pressure|ladedruck) specified", "specified intake pressure"),
+)
 RAIL = Role("Fuel pressure, actual", _PRESSURE, ("(fuel )?rail pressure actual",))
 RAIL_WANTED = Role("Fuel pressure, specified", _PRESSURE, ("(fuel )?rail pressure specified",))
 LAMBDA = Role("Lambda, actual", _LAMBDA, ("lambda (control bank 1|sensor( b1 s1)?) actual",))

@@ -14,7 +14,8 @@ STAMP_WORDS = {"stamp", "marke"}
 MARKER_WORDS = {"marker", "markierung"}
 
 GROUP_LETTER = re.compile(r"Group ([A-Z]):")
-QUOTED_GROUP = re.compile(r"'(\d{1,3})")
+# After "Group A:". VCDS writes '001; a spreadsheet program drops the apostrophe.
+LETTER_GROUP_NUMBER = re.compile(r"'?(\d{1,3})")
 GROUP_NUMBER = re.compile(r"(?:G|Group )(\d{1,3})")
 FIELD_CODE = re.compile(r"F(\d{1,2})")
 GROUP_FIELD = re.compile(r"Group (\d{1,3}) - Field (\d{1,2})")

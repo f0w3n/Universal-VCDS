@@ -49,6 +49,22 @@ def test_t21_user_choice_resolves_ambiguity(load):
     assert numbers(channel(doc, "Pressure")) == [1.25, 1.3, 1.425]
 
 
+def test_each_segment_is_read_with_its_own_decimal_separator(load):
+    """VCDS continues with points in a log that a spreadsheet program saved with commas."""
+    doc = load("mixed_decimal_segments.csv")
+    assert doc.decimal is DecimalConvention.BY_SEGMENT
+    assert [s.decimal for s in doc.segments] == [DecimalConvention.COMMA, DecimalConvention.POINT]
+    assert not doc.needs_decision and "DECIMAL_BY_SEGMENT" in codes(doc)
+    pressures = [c for c in doc.channels if c.display_label == "Pressure"]
+    assert [numbers(c) for c in pressures] == [[1000.5, 1010.5, 1020.5], [1030.5, 1040.5, 1050.5]]
+    assert [s.streams[0].time_axis.numbers for s in doc.segments] == [[0.1, 0.7, 1.3], [0.2, 0.8, 1.4]]
+
+
+def test_a_chosen_decimal_separator_is_used_for_every_segment(load):
+    doc = load("mixed_decimal_segments.csv", decimal=DecimalConvention.POINT)
+    assert {s.decimal for s in doc.segments} == {doc.decimal} == {DecimalConvention.POINT}
+
+
 def test_t21_equal_delimiters_are_not_guessed(tmp_path):
     path = tmp_path / "equal.csv"
     path.write_text("a;b\tc\n1;2\t3\n4;5\t6\n")

@@ -61,7 +61,7 @@ def export_csv(
             unit = item.channel.original_unit
             headers.append(f"{item.name} [{unit}]" if unit else item.name)
             cells = _cells(item.channel.values, inside)
-            if item.channel.derivation and document.decimal is DecimalConvention.COMMA:
+            if item.channel.derivation and segment.decimal is DecimalConvention.COMMA:
                 cells = [c.replace(".", ",") for c in cells]
             columns.append(cells)
 
@@ -78,7 +78,7 @@ def export_events(target: Path, document: ImportDocument, events: Sequence[Event
     for event in events:
         time, unit = event.time or ("", "")
         text = f"{time:.10g}" if unit else ""
-        if document.decimal is DecimalConvention.COMMA:
+        if event.segment.decimal is DecimalConvention.COMMA:
             text = text.replace(".", ",")
         rows.append(
             [event.kind.value, event.segment.id, str(event.line), event.channel_name, text, unit,

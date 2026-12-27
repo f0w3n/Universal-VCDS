@@ -31,6 +31,7 @@ from app.parsers.vcds.header_parser import (
 from app.parsers.vcds.segment_detector import (
     HeaderBlock,
     Layout,
+    align_names,
     find_generic_header,
     find_headers,
     is_data_like,
@@ -89,9 +90,12 @@ def parse(
 
     ends = [h.start - 1 for h in headers[1:]] + [len(rows) - 1]
     bodies = [rows[h.end + 1 : end + 1] for h, end in zip(headers, ends)]
-    result.decimal = decimal or _document_decimal(bodies, inspection.delimiter, result.diagnostics)
-    for number, (header, body) in enumerate(zip(headers, bodies), start=1):
-        result.segments.append(_build_segment(f"S{number}", rows, header, body, result.decimal))
+    if decimal:
+        result.decimal, decimals = decimal, [decimal] * len(bodies)
+    else:
+        result.decimal, decimals = _decimals(bodies, inspection.delimiter, result.diagnostics)
+    for number, (header, body, own) in enumerate(zip(headers, bodies, decimals), start=1):
+        result.segments.append(_build_segment(f"S{number}", rows, header, body, own))
     return result
 
 
@@ -110,11 +114,33 @@ def _not_imported(file_class: FileClass) -> ImportDiagnostic:
     )
 
 
-def _document_decimal(
+def _decimals(
     bodies: list[list[RawRow]], delimiter: str | None, diagnostics: list[ImportDiagnostic]
-) -> DecimalConvention:
-    cells = (c for body in bodies for row in body for c in row.cells)
-    decimal, stray = detect_decimal(cells, delimiter or ",")
+) -> tuple[DecimalConvention, list[DecimalConvention]]:
+    """The decimal separator of the file and of each segment."""
+
+    def detect(parts: list[list[RawRow]]) -> tuple[DecimalConvention, bool]:
+        return detect_decimal((c for p in parts for r in p for c in r.cells), delimiter or ",")
+
+    decimal, stray = detect(bodies)
+    if stray or decimal is DecimalConvention.AMBIGUOUS:
+        # VCDS continues with points in a log that a spreadsheet program saved with commas.
+        found = [detect([body]) for body in bodies]
+        used = {d for d, _ in found} - {DecimalConvention.NONE}
+        if used == {DecimalConvention.POINT, DecimalConvention.COMMA}:
+            names = ", ".join(f"S{n} {d.value}" for n, (d, _) in enumerate(found, start=1))
+            diagnostics.append(
+                ImportDiagnostic(
+                    Severity.INFO,
+                    "DECIMAL_BY_SEGMENT",
+                    f"The recording segments use different decimal separators ({names}). "
+                    "Each was read with its own.",
+                )
+            )
+            for number, (own, own_stray) in enumerate(found, start=1):
+                if own_stray:
+                    diagnostics.append(_stray_decimals(own, f"In S{number} the"))
+            return DecimalConvention.BY_SEGMENT, [d for d, _ in found]
     if decimal is DecimalConvention.AMBIGUOUS:
         diagnostics.append(
             ImportDiagnostic(
@@ -127,15 +153,17 @@ def _document_decimal(
             )
         )
     elif stray:
-        diagnostics.append(
-            ImportDiagnostic(
-                Severity.WARNING,
-                "MIXED_DECIMAL_SEPARATORS",
-                f"The decimal separator is the {decimal.value}, but a few values use the other "
-                "one. Those values were marked invalid.",
-            )
-        )
-    return decimal
+        diagnostics.append(_stray_decimals(decimal, "The"))
+    return decimal, [decimal] * len(bodies)
+
+
+def _stray_decimals(decimal: DecimalConvention, start: str) -> ImportDiagnostic:
+    return ImportDiagnostic(
+        Severity.WARNING,
+        "MIXED_DECIMAL_SEPARATORS",
+        f"{start} decimal separator is the {decimal.value}, but a few values use the other "
+        "one. Those values were marked invalid.",
+    )
 
 
 def _build_segment(
@@ -145,6 +173,8 @@ def _build_segment(
     body: list[RawRow],
     decimal: DecimalConvention,
 ) -> RecordingSegment:
+    header_rows = rows[header.start : header.end + 1]
+    rows, header = align_names(rows, header, body)
     diagnostics = list(header.diagnostics)
     data_rows: list[RawRow] = []
     unparsed: list[RawRow] = []
@@ -206,13 +236,14 @@ def _build_segment(
         data_end=body[-1].line if body else rows[header.end].line,
         layout=header.layout.value,
         context=parse_context(rows, header),
-        header_rows=rows[header.start : header.end + 1],
+        header_rows=header_rows,
         data_rows=data_rows,
         unparsed_rows=unparsed,
         columns=infos,
         streams=streams,
         markers=_build_markers(segment_id, data_rows, marker_column, streams),
         diagnostics=diagnostics,
+        decimal=decimal,
     )
 
 

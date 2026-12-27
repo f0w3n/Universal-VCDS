@@ -4,7 +4,7 @@ Offline analysis of VCDS measuring logs. An independent program, not made or end
 
 **[Download the newest version for Windows](../../releases/latest)**
 
-**Status:** version 1.5.0 is a Windows program with import, graphs, statistics, analysis profiles, calculated
+**Status:** version 1.5.1 is a Windows program with import, graphs, statistics, analysis profiles, calculated
 channels, event search, notes, comparison of up to eight logs, saved work that can be continued later, and
 export to CSV, PDF and pictures.
 
@@ -84,7 +84,7 @@ the path. Test the file on a computer without Python before sharing it.
 Then pack it, with the right version in the name. The zip belongs in the GitHub release, not in the repository.
 
 ```powershell
-Compress-Archive "dist\Universal VCDS.exe" "dist\Universal-VCDS-1.5.0-windows.zip"
+Compress-Archive "dist\Universal VCDS.exe" "dist\Universal-VCDS-1.5.1-windows.zip"
 ```
 
 `release\build.py --folder` builds a version whose parts are separate files. Give it to anyone who wants

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.parsers.vcds import tokens
 from app.parsers.vcds.header_parser import parse_columns
 from app.core.models import RawRow
-from app.parsers.vcds.segment_detector import find_headers
+from app.parsers.vcds.segment_detector import align_names, find_headers
 
 _ODOMETER_NAMES = {"odometer"}
 _ODOMETER_START = 100000
@@ -39,7 +39,7 @@ def anonymise(data: bytes, first: int, count: int) -> bytes:
     if len(headers) != 1 or headers[0].start != 0:
         raise ValueError("Expected exactly one header, at the start of the file.")
     header = headers[0]
-    columns = parse_columns(rows, header)
+    columns = parse_columns(*align_names(rows, header, rows[header.end + 1 :]))
     odometers = [c.index for c in columns if c.name.casefold() in _ODOMETER_NAMES]
     clocks = [c.index for c in columns if tokens.is_time(c.name)]
 

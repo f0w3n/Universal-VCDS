@@ -1,15 +1,18 @@
 """Headers, channels, streams, segments and markers."""
 
 import hashlib
+import re
 
 import pytest
 
 from app.core.import_service import import_file
 from app.core.models import ColumnRole, FileClass
-from conftest import FIXTURES, channel, codes, numbers
+from conftest import FIXTURES, channel, codes, fixture_path, numbers
 
 ALL_FIXTURES = sorted(p for p in FIXTURES.rglob("*") if p.suffix.lower() == ".csv")
 GENUINE = sorted((FIXTURES / "genuine").glob("*.CSV"))
+# The logs with groups 001, 002 and 050 of the instrument cluster.
+CLUSTER = [p for p in GENUINE if p.stem in ("cluster_driving", "cluster_engine_start", "cluster_time_gap")]
 
 
 @pytest.mark.parametrize("path", ALL_FIXTURES, ids=lambda p: p.name)
@@ -66,7 +69,7 @@ def test_t04_order_does_not_change_the_channels(load):
     assert by_name(first) == by_name(second)
 
 
-@pytest.mark.parametrize("path", GENUINE, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", CLUSTER, ids=lambda p: p.name)
 def test_t03_t05_t06_t07_genuine_grouped_log(path):
     doc = import_file(path)
     segment = doc.segments[0]
@@ -145,6 +148,62 @@ def test_group_that_was_not_running(load):
     assert (stream.group_id, stream.channels) == (None, [])
 
 
+def test_names_follow_the_values_when_group_a_was_not_running(load):
+    doc = load("cluster_group_a_not_running.CSV")
+    first, second, third = doc.segments[0].streams
+    assert (first.label, first.channels) == ("Group A: Not Running", [])
+    assert [(s.group_id, s.time_axis.numbers[:2]) for s in (second, third)] == [
+        ("003", [0.65, 1.35]), ("002", [0.34, 1.01]),
+    ]
+    assert [(c.display_label, c.original_unit, c.values[0].raw) for c in doc.channels] == [
+        ("Coolant Temperature", "°C", "5.0"),
+        ("Oil Level", None, "OK"),
+        ("Oil Temperature", "°C", "8.0"),
+        ("Odometer", "km", "100000"),
+        ("Fuel Level", "l", "48.0"),
+        ("Fuel Sender Resistance", "ohms", "253"),
+        ("Ambient Temperature", "°C", "5.0"),
+    ]
+    assert "HEADER_SHIFTED" in codes(doc) and not doc.needs_decision
+    # The original header stays inspectable.
+    assert doc.segments[0].header_rows[-1].cell(12) == "STAMP"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # Times that stand still, and a name that would have no place.
+        (rb"(?m)^,,,,,,[\d.]+,", b",,,,,,1.00,"),
+        (rb"(?m)^,TIME,,,,,,,", b",TIME,,,,,,Lost,"),
+    ],
+)
+def test_names_are_not_trusted_if_the_data_does_not_confirm_their_place(tmp_path, old, new):
+    path = tmp_path / "log.csv"
+    data, count = re.subn(old, new, fixture_path("cluster_group_a_not_running.CSV").read_bytes())
+    assert count
+    path.write_bytes(data)
+    doc = import_file(path)
+    assert "HEADER_MISALIGNED" in codes(doc)
+    assert doc.needs_decision
+
+
+def test_group_numbers_survive_a_spreadsheet_program(load):
+    resaved, original = load("mixed_decimal_segments.csv").segments
+    for segment in (resaved, original):
+        assert [(s.label, s.group_id) for s in segment.streams] == [
+            ("Group A", "001"), ("Group B", "002"),
+        ]
+
+
+def test_genuine_single_fields(load):
+    doc = load("engine_single_fields.CSV")
+    assert [(c.group_id, c.field_id, c.original_unit) for c in doc.channels] == [
+        ("001", "0", "/min"), ("001", "1", "mg/str"), ("001", "3", "°C"),
+        ("007", "0", "°C"), ("007", "2", "°C"),
+    ]
+    assert len(doc.segments[0].streams) == 5
+
+
 def test_t13_missing_units(load):
     doc = load("missing_units.csv")
     assert [c.original_unit for c in doc.channels] == [None, None, "V"]
@@ -208,6 +267,8 @@ def test_fixtures_hold_no_vehicle_identifiers():
         first = path.read_bytes().split(b"\r\n")[0]
         assert b"VCID:" + b"0" * 20 + b"," in first
         assert first.startswith(b"Monday,01,January,2024,12:00:00:00000")
-        assert min(numbers([c for c in import_file(path).channels if c.original_unit == "km"][0])) == 100000
+        for item in import_file(path).channels:
+            if item.original_unit == "km":
+                assert min(numbers(item)) == 100000
 
 

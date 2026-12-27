@@ -93,7 +93,7 @@ def parse_groups(rows: list[RawRow], block: HeaderBlock) -> list[HeaderGroup]:
     for index, cell in enumerate(row.cells):
         if match := tokens.GROUP_LETTER.fullmatch(cell.strip()):
             value = row.cell(index + 1).strip()
-            number = tokens.QUOTED_GROUP.fullmatch(value)
+            number = tokens.LETTER_GROUP_NUMBER.fullmatch(value)
             label = f"Group {match[1]}"
             if value and not number:
                 label += f": {value}"  # e.g. "Not Running"

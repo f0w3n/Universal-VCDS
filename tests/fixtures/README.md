@@ -4,7 +4,7 @@ Files are byte-exact (CRLF, original encoding). Do not re-save them in an editor
 
 ## genuine
 
-Excerpts of real instrument cluster logs (VCDS 24.7.0) made with `tools/anonymize_log.py`.
+Excerpts of real instrument cluster and engine logs (VCDS 24.7.0) made with `tools/anonymize_log.py`.
 The VCID, date, session clock, odometer and controller clock are replaced; the other values are original.
 
 | File | Tests |
@@ -12,6 +12,9 @@ The VCID, date, session clock, odometer and controller clock are replaced; the o
 | `cluster_engine_start.CSV` | T03, T05-T07, T20, T23, T29: the oil pressure switch changes state |
 | `cluster_driving.CSV` | T11: separate time axes, controller clock channel |
 | `cluster_time_gap.CSV` | T25: an 11 s gap; group B is sampled first |
+| `cluster_group_a_not_running.CSV` | the names are not above their values |
+| `engine_boost.CSV` | normal ranges in the names, boost profile |
+| `engine_single_fields.CSV` | T09: one time column per channel |
 
 ## synthetic
 
@@ -30,6 +33,7 @@ All values are invented. The header layouts follow `docs/supported_formats.md`.
 | `appended_different_layout.csv` | T18 |
 | `incomplete_header.csv`, `quoted_fields.csv` | damaged header, CSV quoting |
 | `semicolon_decimal_comma.csv`, `generic_semicolon.csv` | T19 |
+| `mixed_decimal_segments.csv` | T18: saved again by a spreadsheet program, then continued by VCDS |
 | `ambiguous_delimiter.csv`, `ambiguous_decimal.csv` | T21 |
 | `utf8_bom.csv` | T22 |
 | `cp1251_labels.csv` | uncertain encoding |

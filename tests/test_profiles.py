@@ -1,6 +1,6 @@
 """Analysis profiles: finding their channels and calculating from them.
 
-Only the instrument cluster has genuine logs. The other logs are built here with names from the label
+The instrument cluster and the boost of a diesel engine have genuine logs. The other logs are built here with names from the label
 files of VCDS, so they test the matching but not what a real controller sends.
 """
 
@@ -59,11 +59,17 @@ def run(chosen_tool, document):
     [
         (names.ENGINE_SPEED, "Engine Speed (G28)"),
         (names.ENGINE_SPEED, "Motordrehzahl"),
+        (names.ENGINE_SPEED, "Engine speed 790-870"),
         (names.COOLANT, "Coolant Temp. (G62)"),
+        (names.COOLANT, "Coolant temp 80-110°C"),
+        (names.COOLANT, "Coolant temp - 80-110°C"),
+        (names.COOLANT, "Coolant temp °C"),
         (names.INTAKE_AIR, "Intake Air Temperature (G42)"),
         (names.OUTSIDE, "Außentemperatur"),
         (names.BOOST, "Ladedruck: Istwert"),
         (names.BOOST_WANTED, "Boost Pressure (specified)"),
+        (names.BOOST, "Actual intake press. 1900-2150"),
+        (names.BOOST_WANTED, "Spec. intake press. 1900-2150"),
         (names.RAIL_WANTED, "Fuel Rail Pressure (spec.)"),
         (names.LAMBDA, "Lambda Control Bank 1 (actual)"),
         (names.LAMBDA, "Lambda Sensor B1-S1 (actual)"),
@@ -91,6 +97,9 @@ def test_names_from_vcds_are_recognised(role, label):
         (names.VEHICLE_SPEED, "Vehicle Speed (specified)"),
         (names.BOOST, "Boost Pressure (specified)"),
         (names.BOOST, "Boost Pressure"),
+        (names.BOOST, "Intake air press. 1900-2150"),
+        (names.BOOST, "Spec. intake press. 1900-2150"),
+        (names.ENGINE_SPEED, "Engine Speed 1-2"),
         (names.LAMBDA, "Lambda Sensor B2-S1 (actual)"),
         (names.LAMBDA, "Lambda Control Bank 2 (actual)"),
         (names.COOLANT, "Coolant Temp. Correction Factor"),
@@ -125,6 +134,15 @@ def test_the_same_group_is_preferred_when_a_measurement_is_repeated(load):
     speed, engine = fits[names.VEHICLE_SPEED], fits[names.ENGINE_SPEED]
     assert engine.suggested.stream is speed.suggested.stream
     assert "2 channels fit" in engine.reason
+
+
+def test_boost_of_a_genuine_engine_log(load):
+    document = load("engine_boost.CSV")
+    boost = tool("Engine", "Boost: actual and specified")
+    assert availability(boost, fit_roles(boost, document.segments[0])) == READY
+    prepared = run(boost, document)
+    assert {p.stream.group_id for p in prepared.recorded} == {"011"}
+    assert numbers(prepared.calculated[0].channel)[0] == pytest.approx(1336.2 - 1275.0)
 
 
 def test_difference_uses_the_recorded_values(load):
