@@ -1,16 +1,32 @@
 # Universal VCDS
 
-Offline analysis of VCDS measuring logs. The full specification is in [INFO/Plan.md](INFO/Plan.md).
+Offline analysis of VCDS measuring logs. An independent program, not made or endorsed by Ross-Tech.
 
-**Status:** version 1.2.0 is a Windows program with import, graphs, statistics, analysis profiles, calculated
-channels, event search, notes, comparison of up to eight logs, and CSV and PDF export.
+**[Download the newest version for Windows](../../releases/latest)**
+
+**Status:** version 1.5.0 is a Windows program with import, graphs, statistics, analysis profiles, calculated
+channels, event search, notes, comparison of up to eight logs, saved work that can be continued later, and
+export to CSV, PDF and pictures.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [User guide](docs/user_guide.md) | how to use the program |
+| [Supported formats](docs/supported_formats.md) | which VCDS files can be read |
+| [Import warnings](docs/import_warnings.md) | what the messages in the preview mean |
+| [Analysis definitions](docs/analysis_definitions.md) | how values are calculated |
+| [Profiles](docs/profiles.md) | how profiles find channels |
+| [Test files](tests/fixtures/README.md) | what each test log is for |
+| [Specification](INFO/Plan.md) | the original plan and requirements |
 
 ## Install
 
 Needs 64-bit Windows 11, or Windows 10 version 1809 or later. Python is not needed.
 
-`Universal VCDS.exe` is the whole program. Copy it anywhere and start it. It takes a few seconds,
-because the program unpacks itself to the temporary folder, which it empties when it is closed.
+Download the zip file, unpack it and start `Universal VCDS.exe`. That one file is the whole program, so it
+can be copied anywhere. Starting takes a few seconds, because the program unpacks itself to the temporary
+folder, which it empties when it is closed.
 
 The program is not digitally signed, so Windows may warn about it the first time. **Smart App
 Control** in Windows 11 can block it completely. To remove the program, delete the file.
@@ -55,7 +71,7 @@ py -3.13 -m venv .venv
 
 ### Release
 
-Change `__version__` in `app/__init__.py`, then:
+Change `__version__` in `app/__init__.py` and the version under **Status** above, then:
 
 ```powershell
 .venv\Scripts\python release\build.py
@@ -64,6 +80,12 @@ powershell -ExecutionPolicy Bypass -File release\check.ps1
 
 The first builds `dist\Universal VCDS.exe`. The second opens every test log in it, without Python on
 the path. Test the file on a computer without Python before sharing it.
+
+Then pack it, with the right version in the name. The zip belongs in the GitHub release, not in the repository.
+
+```powershell
+Compress-Archive "dist\Universal VCDS.exe" "dist\Universal-VCDS-1.5.0-windows.zip"
+```
 
 `release\build.py --folder` builds a version whose parts are separate files. Give it to anyone who wants
 to replace Qt with their own build, which the LGPL allows.
@@ -85,9 +107,3 @@ to replace Qt with their own build, which the LGPL allows.
 | `release/` | Windows build, package check and third-party licences |
 | `tools/make_icon.py` | draws the program icon |
 | `tools/anonymize_log.py` | cuts an anonymised test excerpt from a genuine log |
-
-See [docs/analysis_definitions.md](docs/analysis_definitions.md) for how values are calculated,
-[docs/profiles.md](docs/profiles.md) for how profiles find channels,
-[docs/supported_formats.md](docs/supported_formats.md),
-[docs/import_warnings.md](docs/import_warnings.md) and
-[tests/fixtures/README.md](tests/fixtures/README.md).
